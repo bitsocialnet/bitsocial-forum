@@ -99,6 +99,7 @@
     "close": "Close",
     "nameRequired": "Enter a display name.",
     "invalidLogin": "The email or password is incorrect.",
+    "registeredNotSaved": "Your account was created. Log in with your email and password to recover it on this device.",
     "emailTaken": "An account already uses this email. Log in to continue.",
     "keyHasAccount": "This identity already has an account. Log in with its email.",
     "invalidEmail": "Enter a valid email address.",

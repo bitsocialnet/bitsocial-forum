@@ -75,6 +75,37 @@ describe('Forge Turnstile token', () => {
     }
   });
 
+  it('cancels an interactive challenge, clears its deadline and ignores a late token', async () => {
+    vi.useFakeTimers();
+    const { api, getOptions } = installTurnstile();
+    const controller = new AbortController();
+    const pending = getTurnstileToken('site-key', controller.signal);
+    await Promise.resolve();
+    getOptions()['before-interactive-callback']();
+    controller.abort();
+    getOptions().callback('late-token');
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith('widget-1');
+    expect(getContainer()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cancels before the script loads and leaves the shared script available to the next attempt', async () => {
+    const controller = new AbortController();
+    const pending = getTurnstileToken('site-key', controller.signal);
+    controller.abort();
+    const next = getTurnstileToken('site-key');
+    const { api, getOptions } = installTurnstile();
+    getScript()?.dispatchEvent(new Event('load'));
+    await Promise.resolve();
+    await Promise.resolve();
+    for (const [_container, options] of api.render.mock.calls) options.callback('token');
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(next).resolves.toBe('token');
+    expect(api.render).toHaveBeenCalledOnce();
+    expect(getOptions().sitekey).toBe('site-key');
+  });
+
   it('shares one lazy script load while giving concurrent callers fresh widgets and tokens', async () => {
     const first = getTurnstileToken('first-site-key');
     const second = getTurnstileToken('second-site-key');

@@ -10,6 +10,7 @@ const field = 'mt-1.5 block h-11 w-full rounded-xl border border-input bg-backgr
 
 // Translate known conditions locally. Host replies and credential-bearing URLs stay out of the dialog.
 const errorKeys: Record<string, string> = {
+  registered_not_saved: 'auth.registeredNotSaved',
   invalid_login: 'auth.invalidLogin',
   email_taken: 'auth.emailTaken',
   key_has_account: 'auth.keyHasAccount',
@@ -28,8 +29,10 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
-  const [submission, setSubmission] = useState<{ status: 'pending' } | { status: 'failed'; message: string }>();
-  const busy = submission?.status === 'pending';
+  const preparation = useRef<AbortController | null>(null);
+  const [submission, setSubmission] = useState<{ status: 'checking' | 'pending' } | { status: 'failed'; message: string }>();
+  const locked = submission?.status === 'pending';
+  const busy = locked || submission?.status === 'checking';
   const isSignup = mode === 'signup';
 
   useEffect(() => {
@@ -37,7 +40,10 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
     if (!dialog) return;
     dialog.showModal();
     emailRef.current?.focus();
-    return () => dialog.close();
+    return () => {
+      preparation.current?.abort();
+      dialog.close();
+    };
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -51,22 +57,42 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       setSubmission({ status: 'failed', message: 'auth.nameRequired' });
       return;
     }
-    setSubmission({ status: 'pending' });
+    const check = isSignup ? new AbortController() : null;
+    preparation.current = check;
+    setSubmission({ status: check ? 'checking' : 'pending' });
     try {
-      if (isSignup) {
-        const result = await signUp({ email, password, displayName });
+      if (check) {
+        const result = await signUp(
+          { email, password, displayName },
+          {
+            signal: check.signal,
+            onRegistering: () => {
+              preparation.current = null;
+              setSubmission({ status: 'pending' });
+            },
+          },
+        );
         if (result.profileError) navigate('/profile');
       } else {
         await logIn({ email, password });
       }
     } catch (caught) {
+      if (check?.signal.aborted) return;
+      preparation.current = null;
       setSubmission({ status: 'failed', message: errorKeys[getForgeAccountErrorCode(caught)] ?? 'auth.requestFailed' });
       return;
     }
     showAccountDialog(null);
   }
 
+  function cancelPreparation() {
+    if (busy && !preparation.current) return false;
+    preparation.current?.abort();
+    return true;
+  }
+
   function switchMode() {
+    if (!cancelPreparation()) return;
     setSubmission(undefined);
     showAccountDialog(isSignup ? 'login' : 'signup');
     emailRef.current?.focus();
@@ -79,7 +105,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       aria-labelledby='account-dialog-title'
       className='sheet-glass m-auto max-h-[90dvh] w-[min(26rem,calc(100%-2rem))] overscroll-contain rounded-3xl border border-border bg-background p-6 text-foreground backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/55'
       onCancel={(event) => {
-        if (busy) event.preventDefault();
+        if (!cancelPreparation()) event.preventDefault();
       }}
       onClose={() => {
         if (!dialogRef.current?.open) showAccountDialog(null);
@@ -92,8 +118,10 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
         <button
           type='button'
           aria-label={t('auth.close')}
-          disabled={busy}
-          onClick={() => dialogRef.current?.close()}
+          disabled={locked}
+          onClick={() => {
+            if (cancelPreparation()) dialogRef.current?.close();
+          }}
           className='blue-hover rounded-full p-2 text-muted-foreground'
         >
           <X className='h-4 w-4' aria-hidden />
@@ -153,7 +181,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       </form>
       <p className='mt-4 text-center text-sm text-muted-foreground'>
         {t(isSignup ? 'auth.haveAccount' : 'auth.needAccount')}{' '}
-        <button type='button' className='font-semibold text-foreground hover:text-blue-glow' disabled={busy} onClick={switchMode}>
+        <button type='button' className='font-semibold text-foreground hover:text-blue-glow' disabled={locked} onClick={switchMode}>
           {t(isSignup ? 'auth.login' : 'auth.signup')}
         </button>
       </p>

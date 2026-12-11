@@ -109,7 +109,7 @@ describe('signUp', () => {
 
     await expect(signUp(registration)).resolves.toEqual({});
 
-    expect(state.turnstile).toHaveBeenCalledWith('site-key');
+    expect(state.turnstile).toHaveBeenCalledWith('site-key', undefined);
     expect(state.signUp).toHaveBeenCalledWith({
       forgeRpcUrl: HOST,
       ...credentials,

@@ -95,19 +95,20 @@ function showWidgetContainer(container: HTMLDivElement) {
  * Cloudflare demands interaction, and is removed once the token (or an error)
  * arrives. Rejects on script load failure, widget error, expiry or timeout.
  */
-export async function getTurnstileToken(siteKey: string): Promise<string> {
-  const turnstile = await loadTurnstile();
-
+export function getTurnstileToken(siteKey: string, signal?: AbortSignal): Promise<string> {
   return new Promise<string>((resolve, reject) => {
+    signal?.throwIfAborted();
     const container = createWidgetContainer();
+    let turnstile: TurnstileApi | undefined;
     let widgetId: string | null | undefined;
     let settled = false;
-    let timeoutId = window.setTimeout(() => finish(new Error('Turnstile check timed out')), TOKEN_TIMEOUT_MS);
+    let timeoutId: number | undefined;
+    const onAbort = () => finish(new DOMException('Verification cancelled', 'AbortError'));
 
     const removeWidget = () => {
       if (!widgetId) return;
       try {
-        turnstile.remove(widgetId);
+        turnstile?.remove(widgetId);
       } catch {
         // The widget may already be gone; the container removal below cleans up the DOM.
       }
@@ -116,6 +117,7 @@ export async function getTurnstileToken(siteKey: string): Promise<string> {
     function finish(error: Error | null, token?: string) {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener('abort', onAbort);
       window.clearTimeout(timeoutId);
       removeWidget();
       container.remove();
@@ -126,42 +128,44 @@ export async function getTurnstileToken(siteKey: string): Promise<string> {
       }
     }
 
-    // A modal makes the rest of the page inert. An interactive signup challenge must live in its top layer.
-    const parent = document.querySelector('dialog[data-forge-account-dialog][open]') ?? document.body;
-    parent.appendChild(container);
-    try {
-      widgetId = turnstile.render(container, {
-        sitekey: siteKey,
-        appearance: 'interaction-only',
-        // Let the caller show the error and offer a fresh attempt.
-        retry: 'never',
-        'refresh-expired': 'never',
-        'response-field': false,
-        callback: (token) => finish(token ? null : new Error('Turnstile returned an empty token'), token),
-        'error-callback': (code) => {
-          finish(new Error(`Turnstile error ${code}`));
-          return true;
-        },
-        'expired-callback': () => finish(new Error('Turnstile token expired')),
-        'timeout-callback': () => finish(new Error('Turnstile challenge timed out')),
-        'unsupported-callback': () => finish(new Error('Turnstile is not supported by this browser')),
-        'before-interactive-callback': () => {
-          if (settled) return;
-          showWidgetContainer(container);
-          window.clearTimeout(timeoutId);
-          timeoutId = window.setTimeout(() => finish(new Error('Turnstile check timed out')), INTERACTIVE_TOKEN_TIMEOUT_MS);
-        },
-      });
-    } catch (error) {
-      finish(error instanceof Error ? error : new Error(String(error)));
-      return;
-    }
-
-    if (settled) {
-      // A callback fired synchronously during render, before widgetId was known.
-      removeWidget();
-    } else if (!widgetId) {
-      finish(new Error('Turnstile widget failed to render'));
-    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    void loadTurnstile()
+      .then((api) => {
+        if (settled) return;
+        turnstile = api;
+        timeoutId = window.setTimeout(() => finish(new Error('Turnstile check timed out')), TOKEN_TIMEOUT_MS);
+        // A modal makes the rest of the page inert. An interactive signup challenge must live in its top layer.
+        const parent = document.querySelector('dialog[data-forge-account-dialog][open]') ?? document.body;
+        parent.appendChild(container);
+        widgetId = api.render(container, {
+          sitekey: siteKey,
+          appearance: 'interaction-only',
+          // Let the caller show the error and offer a fresh attempt.
+          retry: 'never',
+          'refresh-expired': 'never',
+          'response-field': false,
+          callback: (token) => finish(token ? null : new Error('Turnstile returned an empty token'), token),
+          'error-callback': (code) => {
+            finish(new Error(`Turnstile error ${code}`));
+            return true;
+          },
+          'expired-callback': () => finish(new Error('Turnstile token expired')),
+          'timeout-callback': () => finish(new Error('Turnstile challenge timed out')),
+          'unsupported-callback': () => finish(new Error('Turnstile is not supported by this browser')),
+          'before-interactive-callback': () => {
+            if (settled) return;
+            showWidgetContainer(container);
+            window.clearTimeout(timeoutId);
+            timeoutId = window.setTimeout(() => finish(new Error('Turnstile check timed out')), INTERACTIVE_TOKEN_TIMEOUT_MS);
+          },
+        });
+        if (settled) {
+          // A callback fired synchronously during render, before widgetId was known.
+          removeWidget();
+        } else if (!widgetId) {
+          finish(new Error('Turnstile widget failed to render'));
+        }
+      })
+      .catch((error: unknown) => finish(error instanceof Error ? error : new Error(String(error))));
   });
 }

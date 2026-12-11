@@ -1,6 +1,6 @@
 import { createAccount, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
 import accountsStore from '@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js';
-import { logInOnForge, logOutOnForge, normalizeEmail, signUpOnForge, type ForgeSignIn } from '../lib/forge-account';
+import { getForgeAccountErrorCode as getForgeRequestErrorCode, logInOnForge, logOutOnForge, normalizeEmail, signUpOnForge, type ForgeSignIn } from '../lib/forge-account';
 import { lookupForgeProfile } from '../lib/forge-profile';
 import { getTurnstileToken } from '../lib/forge-turnstile';
 import { queueAccountWrite } from './forge-account-write';
@@ -16,7 +16,8 @@ import {
   type ForgeHosting,
 } from './use-forge-profile-store';
 
-export { getForgeAccountErrorCode } from '../lib/forge-account';
+class RegistrationSaveError extends Error {}
+export const getForgeAccountErrorCode = (error: unknown) => (error instanceof RegistrationSaveError ? 'registered_not_saved' : getForgeRequestErrorCode(error));
 export { isSignedInAccount } from './use-forge-profile-store';
 
 const getAccounts = (): Record<string, Account> => accountsStore.getState().accounts ?? {};
@@ -101,17 +102,23 @@ const revoke = async (host: string, authKey: string) => {
 
 export type SignUpResult = { profileError?: string };
 
-export const signUp = ({ email, password, displayName }: { email: string; password: string; displayName: string }): Promise<SignUpResult> =>
+export const signUp = (
+  { email, password, displayName }: { email: string; password: string; displayName: string },
+  preparation?: { signal: AbortSignal; onRegistering: () => void },
+): Promise<SignUpResult> =>
   changeSession(async (release) => {
     const { account: active, host } = requireAccount();
     if (isSignedInAccount(active)) throw new Error('This account is already signed in.');
+    const siteKey = import.meta.env.VITE_FORGE_RPC_TURNSTILE_SITEKEY?.trim();
+    const turnstileToken = siteKey ? await getTurnstileToken(siteKey, preparation?.signal) : undefined;
+    preparation?.signal.throwIfAborted();
+    if (getActiveAccount()?.id !== active.id) throw accountChanged();
+    preparation?.onRegistering();
     // A previous registered identity must never be enrolled under a second email address.
     const previousHosting = readForgeHosting(active);
     const account = previousHosting.signedOut || previousHosting.signedIn ? await queueAccountWrite(() => createGuest()) : active;
     const accountId: string = account.id;
     const address: string = account.signer.address;
-    const siteKey = import.meta.env.VITE_FORGE_RPC_TURNSTILE_SITEKEY?.trim();
-    const turnstileToken = siteKey ? await getTurnstileToken(siteKey) : undefined;
     if (getActiveAccount()?.id !== active.id) throw accountChanged();
     if (getProfileHost(currentAccount(accountId, address)) !== host) throw accountChanged();
     const session = await signUpOnForge({
@@ -135,7 +142,7 @@ export const signUp = ({ email, password, displayName }: { email: string; passwo
       });
     } catch {
       await revoke(host, session.authKey);
-      throw new Error('The account was registered but could not be saved on this device. Log in to recover it.');
+      throw new RegistrationSaveError('The account was registered but could not be saved on this device. Log in to recover it.');
     }
     release();
     const created = await createForgeProfile(accountId);
