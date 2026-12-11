@@ -11,10 +11,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@bitsocial/bitsocial-react-hooks', () => ({
-  useAccount: () => undefined,
-}));
-
 let container: HTMLDivElement;
 let root: Root;
 

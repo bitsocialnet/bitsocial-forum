@@ -132,7 +132,7 @@ describe('Topic', () => {
     await renderAt('/c/12D3KooWSectionCommunity/t/QmTopic');
 
     // The URL names the section's community, but the loaded topic belongs to askseedit.bso.
-    expect(container.querySelector('a[href="/s/bso"]')).toBeNull();
+    expect(container.querySelector('a[href="/bso"]')).toBeNull();
     expect(container.querySelector('a[href="/c/askseedit.bso"]')?.textContent).toBe('askseedit.bso');
     expect(container.querySelector('a[href="/search?q=community%3Aaskseedit.bso+tag%3AChain"]')?.textContent).toBe('Chain');
   });
@@ -141,6 +141,6 @@ describe('Topic', () => {
     testState.comment = { cid: 'QmTopic', state: 'fetching-ipfs' };
     await renderAt('/c/12D3KooWSectionCommunity/t/QmTopic');
 
-    expect(container.querySelector('a[href="/s/bso"]')?.textContent).toBe('BSO');
+    expect(container.querySelector('a[href="/bso"]')?.textContent).toBe('BSO');
   });
 });

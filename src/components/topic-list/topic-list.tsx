@@ -1,8 +1,8 @@
 import { useFeed, type Comment } from '@bitsocial/bitsocial-react-hooks';
 import { useTranslation } from 'react-i18next';
-import { useCommunitiesLoadStatus } from '../../hooks/use-communities-load-status';
 import { toCommunityIdentifier } from '../../lib/community-identifier';
 import { Button } from '../button';
+import FeedLoadingMessage from '../feed-loading-message';
 import TopicRow from './topic-row';
 
 const TOPICS_PER_PAGE = 30;
@@ -25,25 +25,19 @@ export default function TopicList({
   emptyMessage?: string;
 }) {
   const { t } = useTranslation();
-  const { feed, hasMore, loadMore } = useFeed({
-    communities: communityAddresses.map(toCommunityIdentifier),
+  const communities = communityAddresses.map(toCommunityIdentifier);
+  const { feed, hasMore, loadMore, state } = useFeed({
+    communities,
     sortType,
     postsPerPage: TOPICS_PER_PAGE,
     filter,
   });
-  const loadStatus = useCommunitiesLoadStatus(communityAddresses);
   const now = Date.now();
 
   if (feed.length === 0) {
     return (
       <p className='glass-panel px-6 py-10 text-center text-sm text-muted-foreground'>
-        {loadStatus === 'unreachable'
-          ? t('topics.unreachable', { count: communityAddresses.length })
-          : loadStatus === 'retrying'
-            ? t('topics.retrying', { count: communityAddresses.length })
-            : hasMore
-              ? t('topics.loading')
-              : (emptyMessage ?? t('topics.empty'))}
+        {hasMore ? <FeedLoadingMessage communities={communities} feedState={state} /> : (emptyMessage ?? t('topics.empty'))}
       </p>
     );
   }

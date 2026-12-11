@@ -137,7 +137,7 @@ it('keeps reporting a community with an invalid record while pkc-js keeps pollin
 });
 
 it('says it is still trying to reach a community whose loads keep failing, until one succeeds', async () => {
-  const container = await renderTopicList(OFFLINE_ADDRESS);
+  let container = await renderTopicList(OFFLINE_ADDRESS);
   const community = await waitForUpdateCall(OFFLINE_ADDRESS);
 
   await play(community, ['updatingstatechange', 'fetching-ipns']);
@@ -149,6 +149,11 @@ it('says it is still trying to reach a community whose loads keep failing, until
   // The next attempt starts. Retriable errors are never stored, so this is not reported as unreachable.
   await play(community, ['updatingstatechange', 'fetching-ipns']);
   await wait(1100);
+  expect(container.textContent).toBe('topics.retrying');
+
+  // Returning during the next fetch must retain the earlier failed attempt.
+  await unmountAll();
+  container = await renderTopicList(OFFLINE_ADDRESS);
   expect(container.textContent).toBe('topics.retrying');
 
   community.updatedAt = Math.floor(Date.now() / 1000);
