@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { resolvePort } from '../dev-server-utils.mjs';
 
 const listen = (port, host) =>
@@ -48,16 +49,17 @@ test('resolvePort skips a port held on the wildcard address by a default listen'
 });
 
 const directServer = `
-import { writeFileSync } from 'node:fs';
+const { writeFileSync } = require('node:fs');
 writeFileSync(process.env.SERVER_PID_FILE, String(process.pid));
 setInterval(() => {}, 1000);
 `;
 
 // Like portless 0.11: the server runs in its own process group, and only
-// SIGINT and SIGTERM stop it.
+// SIGINT and SIGTERM stop it. Its setup commands need no actual network proxy.
 const portlessLikeChild = `
-import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+const { spawn } = require('node:child_process');
+const { writeFileSync } = require('node:fs');
+if (['proxy', 'list'].includes(process.argv[2])) process.exit(0);
 const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true });
 for (const [signal, number] of [['SIGINT', 2], ['SIGTERM', 15]]) {
   process.on(signal, () => {
@@ -69,30 +71,29 @@ writeFileSync(process.env.SERVER_PID_FILE, String(server.pid));
 `;
 
 const signalCases = [
-  { child: 'a direct server', source: directServer, signal: 'SIGTERM', exit: { code: null, signal: 'SIGTERM' } },
-  { child: 'a direct server', source: directServer, signal: 'SIGHUP', exit: { code: null, signal: 'SIGTERM' } },
-  { child: 'the server behind a Portless-like child', source: portlessLikeChild, signal: 'SIGTERM', exit: { code: 143, signal: null } },
-  { child: 'the server behind a Portless-like child', source: portlessLikeChild, signal: 'SIGHUP', exit: { code: 143, signal: null } },
+  { binary: 'vite', target: 'launcher', signal: 'SIGTERM', exit: { code: null, signal: 'SIGTERM' } },
+  { binary: 'vite', target: 'launcher', signal: 'SIGHUP', exit: { code: null, signal: 'SIGTERM' } },
+  { binary: 'portless', target: 'launcher', signal: 'SIGTERM', exit: { code: 143, signal: null } },
+  { binary: 'portless', target: 'launcher', signal: 'SIGHUP', exit: { code: 143, signal: null } },
+  { binary: 'portless', target: 'group', signal: 'SIGHUP', exit: { code: 143, signal: null } },
+  { binary: 'portless', target: 'group', signal: 'SIGINT', exit: { code: 130, signal: null } },
+  { binary: 'portless', target: 'group', signal: 'SIGTERM', exit: { code: 143, signal: null } },
 ];
 
-for (const { child, source, signal, exit } of signalCases) {
-  test(`forwardChildExit stops ${child} when the launcher receives ${signal}`, async (t) => {
+for (const { binary, target, signal, exit } of signalCases) {
+  test(`start-dev stops the ${binary} server when its ${target} receives ${signal}`, async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), 'dev-server-test-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const pidFile = path.join(root, 'server.pid');
-    const childPath = path.join(root, 'child.mjs');
-    const launcherPath = path.join(root, 'launcher.mjs');
-    const utils = new URL('../local-server-utils.mjs', import.meta.url).href;
-    writeFileSync(childPath, source);
-    writeFileSync(
-      launcherPath,
-      `
-import { spawn } from 'node:child_process';
-import { forwardChildExit } from ${JSON.stringify(utils)};
-forwardChildExit(spawn(process.execPath, [${JSON.stringify(childPath)}], { stdio: 'ignore' }));
-`,
-    );
-    const launcher = spawn(process.execPath, [launcherPath], { stdio: 'ignore', env: { ...process.env, SERVER_PID_FILE: pidFile } });
+    const bin = path.join(root, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(path.join(bin, binary), `#!/usr/bin/env node\n${binary === 'vite' ? directServer : portlessLikeChild}`, { mode: 0o755 });
+    const launcher = spawn(process.execPath, [fileURLToPath(new URL('../start-dev.js', import.meta.url))], {
+      cwd: root,
+      stdio: 'ignore',
+      detached: true,
+      env: { ...process.env, PORTLESS: binary === 'vite' ? '0' : '1', BROWSER: 'none', SERVER_PID_FILE: pidFile },
+    });
     const exited = new Promise((resolve) => launcher.on('close', (code, closeSignal) => resolve({ code, signal: closeSignal })));
     t.after(() => launcher.kill('SIGKILL'));
 
@@ -106,7 +107,7 @@ forwardChildExit(spawn(process.execPath, [${JSON.stringify(childPath)}], { stdio
       if (processExists(serverPid)) process.kill(serverPid, 'SIGKILL');
     });
 
-    launcher.kill(signal);
+    process.kill(target === 'group' ? -launcher.pid : launcher.pid, signal);
     const launcherExit = await exited;
     for (let attempt = 0; attempt < 200 && processExists(serverPid); attempt += 1) await setTimeout(10);
     assert.equal(processExists(serverPid), false, 'the server outlived its launcher');
