@@ -1,7 +1,7 @@
-import { createAccount, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
+import { createAccount, getEthWalletFromPkcPrivateKey, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
 import accountsStore from '@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js';
 import { getForgeAccountErrorCode as getForgeRequestErrorCode, logInOnForge, logOutOnForge, normalizeEmail, signUpOnForge, type ForgeSignIn } from '../lib/forge-account';
-import { lookupForgeProfile } from '../lib/forge-profile';
+import { lookupForgeProfile, type ForgeProfileSigner } from '../lib/forge-profile';
 import { getTurnstileToken } from '../lib/forge-turnstile';
 import { queueAccountWrite } from './forge-account-write';
 import {
@@ -68,6 +68,14 @@ const createGuest = async (forBrowsing = false): Promise<Account> => {
   return currentAccount(created.id, created.signer.address);
 };
 
+const createAccountForSigner = async (signer: ForgeProfileSigner): Promise<Account> => {
+  const eth = await getEthWalletFromPkcPrivateKey(signer.privateKey);
+  const generated = await createGuest();
+  // A proof from the temporary account would authorize a different signing key.
+  await setAccount({ ...generated, signer, author: { address: signer.address, ...(eth ? { wallets: { eth } } : {}) } });
+  return currentAccount(generated.id, signer.address);
+};
+
 const findBrowsingGuest = (accountId: string) =>
   Object.values(getAccounts()).find((account) => {
     const hosting = readForgeHosting(account);
@@ -115,30 +123,32 @@ export const signUp = (
     if (getActiveAccount()?.id !== active.id) throw accountChanged();
     preparation?.onRegistering();
     // A previous registered identity must never be enrolled under a second email address.
-    const previousHosting = readForgeHosting(active);
-    const account = previousHosting.signedOut || previousHosting.signedIn ? await queueAccountWrite(() => createGuest()) : active;
-    const accountId: string = account.id;
-    const address: string = account.signer.address;
-    if (getActiveAccount()?.id !== active.id) throw accountChanged();
-    if (getProfileHost(currentAccount(accountId, address)) !== host) throw accountChanged();
+    const previousHosting = readForgeHosting(currentAccount(active.id, active.signer.address));
+    const needsNewIdentity = Boolean(previousHosting.signedOut || previousHosting.signedIn);
+    if (needsNewIdentity && !active.pkc?.createSigner) throw new Error('The account is not ready. Please reload and try again.');
+    const signer: ForgeProfileSigner = needsNewIdentity ? await active.pkc.createSigner() : active.signer;
+    if (getActiveAccount()?.id !== active.id || getProfileHost(currentAccount(active.id, active.signer.address)) !== host) throw accountChanged();
     const session = await signUpOnForge({
       forgeRpcUrl: host,
       email,
       password,
-      accountPrivateKey: account.signer.privateKey,
+      accountPrivateKey: signer.privateKey,
       displayName: displayName.trim(),
       turnstileToken,
     });
+    let accountId: string;
     try {
-      await queueAccountWrite(async () => {
-        const current = currentAccount(accountId, address);
+      accountId = await queueAccountWrite(async () => {
+        const current = needsNewIdentity ? await createAccountForSigner(signer) : currentAccount(active.id, signer.address);
         const registered = { ...current, author: { ...current.author, displayName: displayName.trim() } };
         await persistSession(registered, host, email, session, async () => {
           // A manually selected account stays selected while the original identity finishes setup.
-          if (accountId !== active.id && getActiveAccount()?.id === active.id) {
-            await setActiveAccount(currentAccount(accountId, address).name);
+          const selected = getActiveAccount();
+          if (needsNewIdentity && selected?.id === active.id && selected?.signer?.address === active.signer.address && getProfileHost(selected) === host) {
+            await setActiveAccount(currentAccount(current.id, signer.address).name);
           }
         });
+        return current.id;
       });
     } catch {
       await revoke(host, session.authKey);
@@ -227,13 +237,7 @@ export const logIn = ({ email, password }: { email: string; password: string }):
       const signer = await active.pkc.createSigner({ privateKey: session.privateKey, type: 'ed25519' });
       target = await queueAccountWrite(async () => {
         if (getActiveAccount()?.id !== active.id) throw accountChanged();
-        let account = Object.values(getAccounts()).find((candidate) => candidate.signer?.address === signer.address);
-        if (!account) {
-          const generated = await createGuest();
-          // Generated wallet proofs belong to the discarded key. The hooks regenerate proofs for the imported signer.
-          await setAccount({ ...generated, signer, author: { address: signer.address } });
-          account = currentAccount(generated.id, signer.address);
-        }
+        const account = Object.values(getAccounts()).find((candidate) => candidate.signer?.address === signer.address) ?? (await createAccountForSigner(signer));
         if (getProfileHost(account) !== host) throw new Error('Account sign-in is unavailable for this node.');
         await persistSession(account, host, email, session, async () => {
           if (getActiveAccount()?.id !== active.id) throw accountChanged();
