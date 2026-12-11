@@ -40,8 +40,9 @@ Usage:
 One browser slot is shared by every worktree and repository on this machine.
 Slot operations require Perl with its core flock support on macOS or Linux.
 
-  open     Acquire the slot, then start the browser. Exits 75 when the slot is
-           held by a live session; --wait polls until it frees (default 300s).
+  open     Acquire the slot, then start the browser. Allows one second for a
+           concurrent slot operation. Exits 75 if the slot is still busy.
+           --wait polls until it frees (default 300s).
            A slot whose browser is gone is reclaimed automatically.
   close    Stop the named browser, then release its slot. A failed close keeps
            the reservation and returns the CLI exit status. If the lock was
@@ -241,9 +242,12 @@ with_slot_guard() (
   mkdir -p "$(dirname "$lock_dir")" || exit 1
   exec 9>>"${lock_dir}.flock" || exit 1
   perl -MFcntl=:flock -e '
-    flock(STDIN, LOCK_EX | ($ARGV[0] eq "try" ? LOCK_NB : 0)) and exit 0;
-    if ($!{EWOULDBLOCK}) { warn "pw-session: another slot operation is in progress\n"; exit 75 }
-    die "pw-session: could not lock slot guard: $!\n";
+    if ($ARGV[0] eq "try") {
+      $SIG{ALRM} = sub { warn "pw-session: another slot operation is still in progress\n"; exit 75 };
+      alarm 1;
+    }
+    flock(STDIN, LOCK_EX) or die "pw-session: could not lock slot guard: $!\n";
+    alarm 0;
   ' "$mode" <&9 || exit $?
   "$@" 9>&-
 )
@@ -318,7 +322,7 @@ acquire() {
     if [ "$wait_seconds" -gt 0 ]; then
       echo "pw-session: gave up after ${wait_seconds}s; do not bypass the lock" >&2
     else
-      echo "pw-session: another browser workflow is active; do not bypass the lock" >&2
+      echo "pw-session: slot unavailable; do not bypass the lock" >&2
     fi
     return 75
   done

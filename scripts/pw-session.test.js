@@ -11,17 +11,16 @@ const scriptPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'pw-s
 // real browser engines. `list` reports the session recorded in liveSession as
 // `status: open`, mirroring the real `playwright-cli list --all` output. Like the
 // real CLI, `open` lists a browser only once it is up; a `hold-open-<session>`
-// file keeps that session launching. While the file named by FAKE_LIST_GATE
-// exists, `list` stalls, so a caller can be paused between reading the lock and
-// acting on its verdict.
+// file keeps that session launching. FAKE_CLI_GATE stalls the command until
+// its named file is removed, to exercise overlapping slot operations.
 const FAKE_CLI = `#!/bin/bash
 state="$(dirname "$0")/live-session"
 open_rc="$(dirname "$0")/open-exit-code"
+if [ -n "\${FAKE_CLI_GATE:-}" ] && [ -e "$FAKE_CLI_GATE" ]; then
+  : >"$FAKE_CLI_GATE.waiting"
+  while [ -e "$FAKE_CLI_GATE" ]; do sleep 0.05; done
+fi
 if [ "\${1:-}" = "list" ]; then
-  if [ -n "\${FAKE_LIST_GATE:-}" ] && [ -e "$FAKE_LIST_GATE" ]; then
-    : >"$FAKE_LIST_GATE.waiting"
-    while [ -e "$FAKE_LIST_GATE" ]; do sleep 0.05; done
-  fi
   live="$(cat "$state")"
   [ "$live" = "__UNAVAILABLE__" ] && exit 3
   echo "### Browsers"
@@ -254,18 +253,41 @@ describe('pw-session.sh', () => {
     expect(run('open', 'verify-firefox', 'about:blank').output).toContain("reclaimed stale slot from 'verify-chrome'");
   });
 
+  it.each(['status', 'close'])('allows an open after a concurrent %s finishes', async (operation) => {
+    run('open', 'previous');
+    if (operation === 'status') setLiveSession(''); // Only stale metadata remains.
+    const gate = path.join(tempDir, 'cli-gate');
+    fs.writeFileSync(gate, '');
+    const args = operation === 'status' ? ['status'] : ['close', 'previous'];
+    const holding = startWith({ FAKE_CLI_GATE: gate }, ...args);
+    await waitFor(() => fs.existsSync(`${gate}.waiting`));
+
+    const release = setTimeout(() => fs.rmSync(gate), 350);
+    try {
+      expect((await start('open', 'next')).code).toBe(0);
+      expect(lockOwner()).toBe('next');
+    } finally {
+      clearTimeout(release);
+      fs.rmSync(gate, { force: true });
+      await holding;
+    }
+  });
+
   it('holds the slot throughout the liveness check and reclaim', async () => {
     writeLock('verify-chrome', exitedPid()); // stale: its browser and opener are gone
     const gate = path.join(tempDir, 'list-gate');
     fs.writeFileSync(gate, '');
     // This open reads the stale owner, then stalls inside `playwright-cli list`.
-    const late = startWith({ FAKE_LIST_GATE: gate }, 'open', 'verify-firefox', 'about:blank');
+    const late = startWith({ FAKE_CLI_GATE: gate }, 'open', 'verify-firefox', 'about:blank');
     await waitFor(() => fs.existsSync(`${gate}.waiting`));
 
     // The liveness check and the reclaim are one operation. A second opener
     // cannot take the slot before the first finishes its check.
     try {
-      expect(run('open', 'verify-webkit', 'about:blank').code).toBe(75);
+      const blocked = run('open', 'verify-webkit', 'about:blank');
+      expect(blocked.code).toBe(75);
+      expect(blocked.output).toContain('another slot operation');
+      expect(blocked.output).not.toContain('another browser workflow is active');
     } finally {
       fs.rmSync(gate);
     }
