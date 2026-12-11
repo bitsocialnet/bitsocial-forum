@@ -1,5 +1,5 @@
-// The hooks persist an account snapshot, then replace the accounts map using the map captured at the start of the write.
-// Serialize local mutations across accounts and read the current snapshot inside each operation.
+// Check the current Forge session and save its changes in the same operation. Otherwise a late profile
+// response can restore a credential after logout, or logout can discard a profile that just finished.
 let pending = Promise.resolve();
 
 export const queueAccountWrite = <T>(write: () => Promise<T>): Promise<T> => {
