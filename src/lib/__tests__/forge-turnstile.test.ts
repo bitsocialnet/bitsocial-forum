@@ -93,15 +93,19 @@ describe('Forge Turnstile token', () => {
   it('cancels before the script loads and leaves the shared script available to the next attempt', async () => {
     const controller = new AbortController();
     const pending = getTurnstileToken('site-key', controller.signal);
+    const script = getScript();
+    expect(script).not.toBeNull();
     controller.abort();
-    const next = getTurnstileToken('site-key');
-    const { api, getOptions } = installTurnstile();
-    getScript()?.dispatchEvent(new Event('load'));
-    await Promise.resolve();
-    await Promise.resolve();
-    for (const [_container, options] of api.render.mock.calls) options.callback('token');
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    await expect(next).resolves.toBe('token');
+
+    const next = getTurnstileToken('site-key');
+    expect(getScript()).toBe(script);
+    const { api, getOptions } = installTurnstile();
+    script!.dispatchEvent(new Event('load'));
+    await Promise.resolve();
+    await Promise.resolve();
+    getOptions().callback('next-token');
+    await expect(next).resolves.toBe('next-token');
     expect(api.render).toHaveBeenCalledOnce();
     expect(getOptions().sitekey).toBe('site-key');
   });
