@@ -15,6 +15,7 @@ type HostProfileOptions = {
 
 const HOST_TIMEOUT_MS = 20_000;
 const ANCHOR_TIMEOUT_MS = 45_000;
+const CLEANUP_TIMEOUT_MS = 1_000;
 
 const normalizeForgeRpcUrl = (value: string) => {
   const url = new URL(value.trim());
@@ -135,6 +136,16 @@ const assertProfile = (community: ForgeCommunity, ownerAddress: string): HostedC
   return community;
 };
 
+const destroyForgeClient = async (pkc?: ForgePkc) => {
+  if (!pkc) return;
+  try {
+    // pkc-js unsubscribes serially. Let destruction finish in the background if the host stops answering.
+    await withTimeout(pkc.destroy(), CLEANUP_TIMEOUT_MS);
+  } catch {
+    // Keep the original operation's result when cleanup times out or fails.
+  }
+};
+
 const connectToForge = async (forgeRpcUrl: string, authKey: string) => {
   const pkc = await PKC({ pkcRpcClientsOptions: [`${forgeRpcUrl}/${authKey}`] });
   // RPC errors may contain the credential URL. Never log or expose their raw objects.
@@ -164,7 +175,7 @@ const connectToForge = async (forgeRpcUrl: string, authKey: string) => {
     }
     return pkc;
   } catch (error) {
-    await pkc.destroy().catch(() => {});
+    await destroyForgeClient(pkc);
     throw error;
   }
 };
@@ -210,7 +221,7 @@ export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, display
     throw hostError(error, secrets);
   } finally {
     // Destroying the isolated RPC client detaches subscriptions; it does not stop the hosted profile.
-    await pkc?.destroy().catch(() => {});
+    await destroyForgeClient(pkc);
   }
 };
 
@@ -256,6 +267,6 @@ export const lookupForgeProfile = async ({
   } catch (error) {
     throw hostError(error, [authKey]);
   } finally {
-    await pkc?.destroy().catch(() => {});
+    await destroyForgeClient(pkc);
   }
 };

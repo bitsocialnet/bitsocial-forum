@@ -186,10 +186,15 @@ describe('Forge profile transport', () => {
     expect(pkc.destroy).toHaveBeenCalledOnce();
   });
 
-  it('redacts a saved credential and the account key from RPC error messages', async () => {
+  it('returns the redacted operation error even when RPC cleanup stalls', async () => {
+    vi.useFakeTimers();
     const pkc = rpcClient();
+    pkc.destroy.mockReturnValueOnce(new Promise<void>(() => {}));
     pkc.createCommunity.mockRejectedValueOnce({ data: { reason: `Rejected ${HOST}/${AUTH_KEY} ${signer.privateKey}` } });
-    await expect(hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY })).rejects.toThrow(`Rejected ${HOST}/[redacted] [redacted]`);
+    const failed = vi.fn();
+    void hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY }).catch(failed);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(failed).toHaveBeenCalledWith(new Error(`Rejected ${HOST}/[redacted] [redacted]`));
     expect(pkc.destroy).toHaveBeenCalledOnce();
   });
 
@@ -197,10 +202,11 @@ describe('Forge profile transport', () => {
     vi.useFakeTimers();
     const pkc = rpcClient();
     pkc.clients.pkcRpcClients[HOST].settings = undefined;
-    const result = hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY });
-    const rejection = expect(result).rejects.toThrow('did not answer');
-    await vi.advanceTimersByTimeAsync(20_000);
-    await rejection;
+    pkc.destroy.mockReturnValueOnce(new Promise<void>(() => {}));
+    const failed = vi.fn();
+    void hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY }).catch(failed);
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(failed).toHaveBeenCalledWith(new Error('The profile host did not answer in time.'));
     expect(pkc.destroy).toHaveBeenCalledOnce();
     expect(pkc.listenerCount('error')).toBe(1);
     expect(pkc.clients.pkcRpcClients[HOST].listenerCount('settingschange')).toBe(0);
@@ -247,10 +253,15 @@ describe('read-only Forge profile lookup', () => {
     expect(pkc.destroy).toHaveBeenCalledOnce();
   });
 
-  it('does not fabricate a hosted profile when the signer address is not on the host', async () => {
+  it('returns an absent profile even when RPC cleanup stalls', async () => {
+    vi.useFakeTimers();
     const community = hostedCommunity();
     const pkc = rpcClient(community);
-    await expect(lookupForgeProfile({ forgeRpcUrl: HOST, authKey: AUTH_KEY, address: ADDRESS })).resolves.toBeUndefined();
+    pkc.destroy.mockReturnValueOnce(new Promise<void>(() => {}));
+    const finished = vi.fn();
+    void lookupForgeProfile({ forgeRpcUrl: HOST, authKey: AUTH_KEY, address: ADDRESS }).then(finished);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(finished).toHaveBeenCalledWith(undefined);
     expect(pkc.createCommunity).toHaveBeenCalledOnce();
     expect(community.start).not.toHaveBeenCalled();
     expect(community.publishAnchorRecord).not.toHaveBeenCalled();
