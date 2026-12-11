@@ -21,7 +21,7 @@ export function parseSearchQuery(raw: string): SearchQuery {
     const exact = quoted === undefined ? (bare ?? '') : quoted.replace(/\\(["\\])/g, '$1');
     // Tags are peers' flair text and must match exactly; section codes and addresses are trimmed.
     const value = name === 'tag' ? exact : exact.trim();
-    if (!value.trim()) return ' ';
+    if (name !== 'tag' && !value) return ' ';
     if (name === 'tag' && !query.tags.includes(value)) query.tags.push(value);
     if (name === 'section') query.section = value;
     if (name === 'community') query.community = value;
@@ -32,7 +32,7 @@ export function parseSearchQuery(raw: string): SearchQuery {
 }
 
 function formatToken(key: string, value: string): string {
-  return /[\s"\\]/.test(value) ? `${key}:"${value.replace(/["\\]/g, '\\$&')}"` : `${key}:${value}`;
+  return !value || /[\s"\\]/.test(value) ? `${key}:"${value.replace(/["\\]/g, '\\$&')}"` : `${key}:${value}`;
 }
 
 export function formatSearchQuery(query: Partial<SearchQuery>): string {

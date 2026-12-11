@@ -20,7 +20,7 @@ describe('formatSearchQuery and getSearchPath', () => {
   });
 
   it('round-trips tags with quotes, backslashes and edge spaces exactly', () => {
-    for (const tag of ['"WIP"', ' padded', 'C++ "std"', 'back\\slash', 'ends with \\']) {
+    for (const tag of ['', '   ', '"WIP"', ' padded', 'C++ "std"', 'back\\slash', 'ends with \\']) {
       const query = { text: 'crash', tags: [tag] };
       expect(parseSearchQuery(formatSearchQuery(query))).toEqual(query);
       // A tag link must find the topic it was clicked on.
