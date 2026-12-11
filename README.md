@@ -4,7 +4,7 @@ The official forum for Bitsocial projects, and the third Bitsocial client after 
 
 Bitsocial discussion is currently split across Telegram, Twitter and GitHub. The forum gives every major project a section of its own, in a client that works like Bitsocial's other apps: serverless, with no global admins, and with content loaded peer-to-peer in the browser.
 
-> **Status: private prerelease.** The forum reads Bitsocial communities and supports creating a Forge-hosted profile. Posting, public author pages and section communities are still in development. Progress is tracked in [docs/roadmap.md](docs/roadmap.md).
+> **Public prerelease.** The forum reads Bitsocial communities and supports creating a Forge-hosted profile. Posting, public author pages and section communities are still in development. Progress is tracked in [docs/roadmap.md](docs/roadmap.md).
 
 ## How sections work
 

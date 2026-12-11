@@ -26,7 +26,7 @@ The client hardcodes which section codes exist, the same way 5chan ships `/g/` a
 
 ## How winners are chosen
 
-1. **Now (v1):** candidates are a curated list in `src/data/sections.ts`, highest-ranked first. While the repository is private this is the only option, because `bitsocialnet/lists` is public.
+1. **Now (v1):** candidates are a curated list in `src/data/sections.ts`, highest-ranked first.
 2. **At launch:** move candidates to a `forum-directories/` folder in [bitsocialnet/lists](https://github.com/bitsocialnet/lists), next to `seedit-directories/` and `5chan-directories/`, with a revision number per file like Seedit's. The client reads that file instead of hardcoded candidates.
 3. **Later:** rank candidates with [`@bitsocial/pubsub-voting`](https://github.com/bitsocialnet/pubsub-voting), as 5chan's directories do. Its v1 gate supports only non-transferable tokens, one token per vote (the 5chan Pass); token-weighted voting is deferred. Who gets to vote on forum sections is an open question in [roadmap.md](roadmap.md).
 
@@ -55,8 +55,6 @@ Every user should have a profile at a clean address such as `/u/someguy.bso`. In
 - **Forge-hosted profiles.** Sign-up provisions an author community at the account's address. The app signs the anchor record locally and Forge operates the minter. If provisioning fails, the signed-in user can retry from the profile page. Browsing alone needs no hosted community.
 - **Portability.** The planned desktop and export flows will let a user host the same address on their own node. Public author pages and crossposted history are tracked in the roadmap.
 
-The repository stays private until profiles work through Forge RPC.
-
 ## Routing and deployment
 
 - Hash routing, as in Seedit and 5chan, so one static build works at `forum.bitsocial.net`, on IPFS gateways and from `file://`. Vite builds with a relative base.
@@ -71,6 +69,6 @@ Search is client-side for now: it reads the scoped communities' `new` feeds thro
 
 ## Repository, license and design
 
-- **Separate repository**, not a bitsocial-web workspace. bitsocial-web is public and the forum must stay private for now; the forum is a full pkc client with its own release cycle and, later, a desktop build. A `bitsocial.net` subdomain does not require the monorepo: `hooks.bitsocial.net` is already served from bitsocial-react-hooks.
+- **Separate repository.** The forum is a full pkc client with its own release cycle and a planned desktop build. Like `hooks.bitsocial.net`, it can serve a `bitsocial.net` subdomain from its own repository.
 - **GPL-3.0-or-later**, like Seedit and 5chan. AGPL's network clause adds nothing for a static client whose source is already served to the browser.
 - **Design:** Discourse's forum structure, themed with bitsocial-web's design elements. See [../DESIGN.md](../DESIGN.md).

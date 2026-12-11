@@ -41,7 +41,7 @@ Update this file in the same change that completes or reshapes an item. Decision
 
 ## M3: Directories
 
-- [ ] Move candidates to `bitsocialnet/lists` as `forum-directories/`, with revisions, and read them in the client (needs the lists change to be public, so at launch at the earliest)
+- [ ] At launch, move candidates to `bitsocialnet/lists` as `forum-directories/`, with revisions, and read them in the client
 - [ ] Section voting with `@bitsocial/pubsub-voting` once the voter credential is decided
 
 ## M4: Profiles
@@ -55,10 +55,11 @@ Update this file in the same change that completes or reshapes an item. Decision
 
 ## M5: Launch
 
-- [x] Private GitHub repository `bitsocialnet/bitsocial-forum` (2026-10-31)
+- [x] Create `bitsocialnet/bitsocial-forum` as a private GitHub repository (2026-10-31)
+- [x] Make the repository public
 - [ ] `forum.bitsocial.net`: Cloudflare DNS and a Vercel project that deploys only from releases
 - [ ] PR review bots for the repository (Claude, Codex, CodeRabbit)
-- [ ] Make the repository public and announce on Telegram and Twitter
+- [ ] Announce the launch on Telegram and Twitter
 - [ ] Add Bitsocial Forum to the apps directory on bitsocial.net
 
 ## Open questions
