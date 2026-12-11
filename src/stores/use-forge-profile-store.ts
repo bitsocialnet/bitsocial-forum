@@ -1,6 +1,7 @@
 import { setAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
 import accountsStore from '@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js';
 import { create } from 'zustand';
+import { queueAccountWrite } from './forge-account-write';
 import { getForgeRpcUrl, hostProfileOnForge, type ForgeProfile } from '../lib/forge-profile';
 
 export type ForgeSignedIn = { forgeRpcUrl: string; email: string; credentialId?: string; signedInAt: number };
@@ -72,13 +73,15 @@ export async function createForgeProfile(accountId: string): Promise<boolean> {
       displayName: account.author?.displayName?.trim() || undefined,
       authKey,
     });
-    const current = accountsStore.getState().accounts[accountId];
-    // Logging out during the request must not restore its credential or mark a new session ready.
-    if (!ownsProgress() || !stillSignedIn(current)) return false;
-    if (profile.address !== signer.address || profile.forgeRpcUrl !== forgeRpcUrl) throw new Error('The host returned a different profile.');
-    await setAccount({ ...current, forgeHosting: { ...readForgeHosting(current), profile } });
-    setForgeProfileProgress(accountId, undefined);
-    return true;
+    return await queueAccountWrite(async () => {
+      const current = accountsStore.getState().accounts[accountId];
+      // Logging out during the request must not restore its credential or mark a new session ready.
+      if (!ownsProgress() || !stillSignedIn(current)) return false;
+      if (profile.address !== signer.address || profile.forgeRpcUrl !== forgeRpcUrl) throw new Error('The host returned a different profile.');
+      await setAccount({ ...current, forgeHosting: { ...readForgeHosting(current), profile } });
+      setForgeProfileProgress(accountId, undefined);
+      return true;
+    });
   } catch {
     // RPC failures may include credential URLs; the view supplies a localized retry message.
     if (ownsProgress() && stillSignedIn(accountsStore.getState().accounts[accountId])) setForgeProfileProgress(accountId, 'failed');

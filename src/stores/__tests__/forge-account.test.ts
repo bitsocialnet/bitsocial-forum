@@ -391,6 +391,7 @@ describe('logOut', () => {
       forgeHosting: { signedOut: true, profile: existingProfile, authKeys: { 'wss://other.example': 'other-key' } },
     });
     expect(state.accounts.guest.forgeHosting.signedIn).toBeUndefined();
+    expect(state.accounts.guest.forgeHosting.authKeys[HOST]).toBeUndefined();
     expect(state.activeAccountId).not.toBe('guest');
     expect(state.activeAccountId).not.toBe('previous');
     expect(isSignedInAccount(state.accounts[state.activeAccountId])).toBe(false);
@@ -421,6 +422,56 @@ describe('logOut', () => {
     expect(state.signUp.mock.calls[0][0].accountPrivateKey).not.toBe('guest-key');
     expect(state.accounts.guest.forgeHosting.signedOut).toBe(true);
     expect(state.accounts.guest.forgeHosting.signedIn).toBeUndefined();
+  });
+});
+
+describe.each(['lookup', 'hosting'])('%s persistence during logout', (source) => {
+  it.each(['logout', 'profile'])('preserves session and profile state when the %s save begins first', async (first) => {
+    const remote = Promise.withResolvers<ReturnType<typeof profile>>();
+    if (source === 'lookup') state.lookup.mockReturnValueOnce(remote.promise.then((profile) => ({ profile })));
+    else state.hostProfile.mockReturnValueOnce(remote.promise);
+
+    await logIn(credentials);
+    const account = state.accounts[state.activeAccountId];
+    state.accounts.browsing = makeAccount('browsing', { forgeHosting: { browsingGuest: true } });
+    const hosting = source === 'hosting' ? createForgeProfile(account.id) : undefined;
+
+    const firstWrite = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let saved = Promise.resolve();
+    // The hooks enqueue whole snapshots and update the store only after writing each one.
+    vi.mocked(setAccount).mockImplementation((snapshot) => {
+      saved = saved.then(async () => {
+        firstWrite.resolve();
+        await resume.promise;
+        await saveAccount(snapshot);
+      });
+      return saved;
+    });
+
+    const result = profile(account.signer.address);
+    let logout: Promise<void>;
+    if (first === 'logout') {
+      logout = logOut();
+      await firstWrite.promise;
+      remote.resolve(result);
+    } else {
+      remote.resolve(result);
+      await firstWrite.promise;
+      logout = logOut();
+    }
+    // Let both operations reach the pending save before unblocking storage.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    resume.resolve();
+    await logout;
+    await hosting;
+    await saved;
+
+    const persisted = state.accounts[account.id];
+    expect(persisted.forgeHosting.signedIn).toBeUndefined();
+    expect(persisted.forgeHosting.authKeys[HOST]).toBeUndefined();
+    expect(getHostedProfile(persisted)).toEqual(first === 'profile' ? result : undefined);
+    expect(state.activeAccountId).toBe('browsing');
   });
 });
 
