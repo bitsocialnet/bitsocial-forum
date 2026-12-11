@@ -1,5 +1,6 @@
-import { createAccount, getEthWalletFromPkcPrivateKey, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
+import { getEthWalletFromPkcPrivateKey, importAccount, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
 import accountsStore from '@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js';
+import { create } from 'zustand';
 import { getForgeAccountErrorCode as getForgeRequestErrorCode, logInOnForge, logOutOnForge, normalizeEmail, signUpOnForge, type ForgeSignIn } from '../lib/forge-account';
 import { lookupForgeProfile, type ForgeProfileSigner } from '../lib/forge-profile';
 import { getTurnstileToken } from '../lib/forge-turnstile';
@@ -14,6 +15,7 @@ import {
   setForgeProfileProgress,
   useForgeProfileStore,
   type ForgeHosting,
+  type ForgeSignedIn,
 } from './use-forge-profile-store';
 
 class RegistrationSaveError extends Error {}
@@ -56,24 +58,34 @@ const currentAccount = (accountId: string, address: string) => {
   return account;
 };
 
-/** Generated accounts are kept separately, so replacing a signer never transfers another identity's history. */
-const createGuest = async (forBrowsing = false): Promise<Account> => {
-  const before = new Set(Object.keys(getAccounts()));
-  await createAccount();
-  const created = Object.values(getAccounts()).find((account) => !before.has(account.id));
-  if (!created) throw new Error('Could not create an account on this device.');
-  if (!forBrowsing) return created;
-  await setAccount({ ...created, forgeHosting: { ...readForgeHosting(created), browsingGuest: true } });
-  return currentAccount(created.id, created.signer.address);
+const findAccountForSigner = (address: string) => Object.values(getAccounts()).find((account) => account.signer?.address === address);
+
+const createFreshSigner = async (account: Account): Promise<ForgeProfileSigner> => {
+  if (!account.pkc?.createSigner) throw new Error('The account is not ready. Please reload and try again.');
+  const signer = await account.pkc.createSigner();
+  if (!signer?.address || !signer.privateKey || findAccountForSigner(signer.address)) throw new Error('Could not generate a different signing key.');
+  return signer;
 };
 
-const createAccountForSigner = async (signer: ForgeProfileSigner): Promise<Account> => {
+const createAccountForSigner = async (signer: ForgeProfileSigner & { shortAddress?: string }, forgeHosting?: { browsingGuest: true }): Promise<Account> => {
   const eth = await getEthWalletFromPkcPrivateKey(signer.privateKey);
-  const generated = await createGuest();
-  // A proof from the temporary account would authorize a different signing key.
-  await setAccount({ ...generated, signer, author: { address: signer.address, ...(eth ? { wallets: { eth } } : {}) } });
-  return currentAccount(generated.id, signer.address);
+  // Import writes this signer from the start and assigns the new local account its own ID.
+  const account = {
+    id: crypto.randomUUID(),
+    name: `Account ${signer.shortAddress ?? signer.address}`,
+    version: getActiveAccount()?.version,
+    createdAt: Math.floor(Date.now() / 1000),
+    signer,
+    author: { address: signer.address, ...(eth ? { wallets: { eth } } : {}) },
+    ...(forgeHosting && { forgeHosting }),
+  };
+  await importAccount(JSON.stringify({ account }));
+  const imported = findAccountForSigner(signer.address);
+  if (!imported) throw new Error('Could not restore this account on the device.');
+  return imported;
 };
+
+const createBrowsingGuest = async (account: Account) => createAccountForSigner(await createFreshSigner(account), { browsingGuest: true });
 
 const findBrowsingGuest = (accountId: string) =>
   Object.values(getAccounts()).find((account) => {
@@ -122,8 +134,7 @@ export const signUp = (
     // A previous registered identity must never be enrolled under a second email address.
     const previousHosting = readForgeHosting(currentAccount(active.id, active.signer.address));
     const needsNewIdentity = Boolean(previousHosting.signedOut || previousHosting.signedIn);
-    if (needsNewIdentity && !active.pkc?.createSigner) throw new Error('The account is not ready. Please reload and try again.');
-    const signer: ForgeProfileSigner = needsNewIdentity ? await active.pkc.createSigner() : active.signer;
+    const signer: ForgeProfileSigner = needsNewIdentity ? await createFreshSigner(active) : active.signer;
     if (getActiveAccount()?.id !== active.id || getProfileHost(currentAccount(active.id, active.signer.address)) !== host) throw accountChanged();
     const session = await signUpOnForge({
       forgeRpcUrl: host,
@@ -234,7 +245,7 @@ export const logIn = ({ email, password }: { email: string; password: string }):
       const signer = await active.pkc.createSigner({ privateKey: session.privateKey, type: 'ed25519' });
       target = await queueAccountWrite(async () => {
         if (getActiveAccount()?.id !== active.id) throw accountChanged();
-        const account = Object.values(getAccounts()).find((candidate) => candidate.signer?.address === signer.address) ?? (await createAccountForSigner(signer));
+        const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer));
         if (getProfileHost(account) !== host) throw new Error('Account sign-in is unavailable for this node.');
         await persistSession(account, host, email, session, async () => {
           if (getActiveAccount()?.id !== active.id) throw accountChanged();
@@ -250,10 +261,43 @@ export const logIn = ({ email, password }: { email: string; password: string }):
     void restoreProfile(target.id, target.signer.address, host, session.authKey);
   });
 
-export class RecoverableLogoutError extends Error {
-  constructor(readonly retry: () => Promise<void>) {
-    super('Could not finish logging out. Try again.');
+export const getForgeSessionKey = (accountId: string, session: ForgeSignedIn) =>
+  JSON.stringify([accountId, session.forgeRpcUrl, session.credentialId ?? session.signedInAt]);
+
+type GuestLogoutRecovery = { guestId: string; sessionKey: string; retry: () => Promise<void> };
+export const useGuestLogoutRecovery = create<{ pending?: GuestLogoutRecovery; retrying: boolean }>(() => ({ retrying: false }));
+let stopWatchingRecovery: (() => void) | undefined;
+
+function keepGuestLogoutRetry(guestId: string, sessionKey: string, matches: () => boolean, resume: () => Promise<void>) {
+  stopWatchingRecovery?.();
+  let inFlight: Promise<void> | undefined;
+  const pending: GuestLogoutRecovery = { guestId, sessionKey, retry };
+
+  function forgetIfStale() {
+    if (useGuestLogoutRecovery.getState().pending !== pending || matches()) return;
+    stopWatchingRecovery?.();
+    stopWatchingRecovery = undefined;
+    useGuestLogoutRecovery.setState({ pending: undefined, retrying: false });
   }
+
+  function retry(): Promise<void> {
+    forgetIfStale();
+    if (useGuestLogoutRecovery.getState().pending !== pending) return Promise.resolve();
+    if (!inFlight) {
+      useGuestLogoutRecovery.setState({ retrying: true });
+      inFlight = resume().finally(() => {
+        inFlight = undefined;
+        forgetIfStale();
+        if (useGuestLogoutRecovery.getState().pending === pending) useGuestLogoutRecovery.setState({ retrying: false });
+      });
+    }
+    return inFlight;
+  }
+
+  useGuestLogoutRecovery.setState({ pending, retrying: false });
+  // Release the closure, including the old credential, as soon as either identity changes.
+  stopWatchingRecovery = accountsStore.subscribe(forgetIfStale);
+  forgetIfStale();
 }
 
 export const logOut = (): Promise<void> => {
@@ -268,22 +312,27 @@ export const logOut = (): Promise<void> => {
   const host = session.forgeRpcUrl;
   const authKey = hosting.authKeys?.[host];
 
+  const matchesSession = () => {
+    const original = getAccounts()[id];
+    const hosting = readForgeHosting(original);
+    return (
+      original?.signer?.address === address &&
+      hosting.signedIn?.forgeRpcUrl === host &&
+      hosting.signedIn.signedInAt === session.signedInAt &&
+      hosting.authKeys?.[host] === authKey
+    );
+  };
+  const matchesGuest = (guestId: string) => {
+    const active = getActiveAccount();
+    return active?.id === guestId && getProfileHost(active) === host && Boolean(readForgeHosting(active).browsingGuest);
+  };
+
   const attempt = (retryGuestId?: string): Promise<void> =>
     changeSession(async (release) => {
       const cleared = await queueAccountWrite(async () => {
-        const original = getAccounts()[id];
-        const active = getActiveAccount();
-        const originalHosting = readForgeHosting(original);
-        if (
-          original?.signer?.address !== address ||
-          originalHosting.signedIn?.forgeRpcUrl !== host ||
-          originalHosting.signedIn?.signedInAt !== session.signedInAt ||
-          originalHosting.authKeys?.[host] !== authKey
-        )
-          return false;
-        if (retryGuestId && (active?.id !== retryGuestId || !readForgeHosting(active).browsingGuest)) return false;
+        if (!matchesSession() || (retryGuestId && !matchesGuest(retryGuestId))) return false;
 
-        const guest = retryGuestId ? getAccounts()[retryGuestId] : (findBrowsingGuest(id) ?? (await createGuest(true)));
+        const guest = retryGuestId ? getAccounts()[retryGuestId] : (findBrowsingGuest(id) ?? (await createBrowsingGuest(currentAccount(id, address))));
         const switchToGuest = getActiveAccount()?.id === id;
         if (switchToGuest) await setActiveAccount(guest.name);
         const current = currentAccount(id, address);
@@ -298,7 +347,14 @@ export const logOut = (): Promise<void> => {
             await restoreSession(id, address, host, undefined, previous);
             if ((switchToGuest || retryGuestId) && getActiveAccount()?.id === guest.id) await setActiveAccount(current.name);
           } catch (recoveryError) {
-            if (getActiveAccount()?.id === guest.id) throw new RecoverableLogoutError(() => attempt(guest.id));
+            if (matchesGuest(guest.id)) {
+              keepGuestLogoutRetry(
+                guest.id,
+                getForgeSessionKey(id, session),
+                () => matchesSession() && matchesGuest(guest.id),
+                () => attempt(guest.id),
+              );
+            }
             throw recoveryError;
           }
           throw error;

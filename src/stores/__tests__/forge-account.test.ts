@@ -1,12 +1,13 @@
-import { createAccount, getEthWalletFromPkcPrivateKey, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
+import { getEthWalletFromPkcPrivateKey, importAccount, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { logIn, logOut, signUp } from '../forge-account';
+import { logIn, logOut, signUp, useGuestLogoutRecovery } from '../forge-account';
 import { createForgeProfile, getHostedProfile, getProfileHost, isSignedInAccount, useForgeProfileStore } from '../use-forge-profile-store';
 
 const HOST = 'wss://host.example';
 const state = vi.hoisted(() => ({
   accounts: {} as Record<string, Account>,
   activeAccountId: 'guest',
+  accountListeners: new Set<() => void>(),
   host: 'wss://host.example' as string | undefined,
   signUp: vi.fn(),
   logIn: vi.fn(),
@@ -17,8 +18,16 @@ const state = vi.hoisted(() => ({
   createSigner: vi.fn(),
 }));
 
-vi.mock('@bitsocial/bitsocial-react-hooks', () => ({ createAccount: vi.fn(), getEthWalletFromPkcPrivateKey: vi.fn(), setAccount: vi.fn(), setActiveAccount: vi.fn() }));
-vi.mock('@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js', () => ({ default: { getState: () => state } }));
+vi.mock('@bitsocial/bitsocial-react-hooks', () => ({ getEthWalletFromPkcPrivateKey: vi.fn(), importAccount: vi.fn(), setAccount: vi.fn(), setActiveAccount: vi.fn() }));
+vi.mock('@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js', () => ({
+  default: {
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      state.accountListeners.add(listener);
+      return () => state.accountListeners.delete(listener);
+    },
+  },
+}));
 vi.mock('../../lib/forge-account', () => ({
   signUpOnForge: state.signUp,
   logInOnForge: state.logIn,
@@ -67,11 +76,17 @@ beforeEach(() => {
     timestamp: 1,
     signature: { signature: 'proof', type: 'eip191' },
   }));
-  vi.mocked(createAccount).mockImplementation(async () => {
+  vi.mocked(importAccount).mockImplementation(async (json: string) => {
+    const { account } = JSON.parse(json);
     const id = `account-${Object.keys(state.accounts).length + 1}`;
-    state.accounts[id] = makeAccount(id, { author: { address: `${id}-address`, wallets: { eth: { address: 'generated-wallet' } } } });
+    state.accounts[id] = makeAccount(id, { ...account, id });
   });
-  state.createSigner.mockResolvedValue({ address: 'restored-address', privateKey: 'restored-key' });
+  let generated = 0;
+  state.createSigner.mockImplementation(async (options?: { privateKey: string }) => {
+    if (options) return { address: 'restored-address', privateKey: options.privateKey };
+    generated++;
+    return { address: `generated-${generated}`, privateKey: `generated-key-${generated}` };
+  });
   state.signUp.mockResolvedValue({ authKey: 'new-key', credentialId: 'credential-1' });
   state.logIn.mockResolvedValue({ authKey: 'new-key', privateKey: 'restored-key' });
   state.logOut.mockResolvedValue(undefined);
@@ -142,7 +157,7 @@ describe('signUp', () => {
     await expect(signUp(registration)).resolves.toEqual({ isActiveAccount: true });
     expect(state.accounts.guest.forgeHosting.profile).toBe(existing);
     expect(state.hostProfile).not.toHaveBeenCalled();
-    expect(createAccount).not.toHaveBeenCalled();
+    expect(importAccount).not.toHaveBeenCalled();
   });
 
   it('stays signed in after profile setup fails and retries with the same credential', async () => {
@@ -185,12 +200,12 @@ describe('signUp', () => {
       expect(Object.keys(state.accounts)).toEqual(['guest']);
       expect(state.accounts.guest).toBe(previous);
       expect(state.activeAccountId).toBe('guest');
-      expect(createAccount).not.toHaveBeenCalled();
+      expect(importAccount).not.toHaveBeenCalled();
     }
 
     await signUp(registration);
     expect(state.signUp.mock.calls.map(([body]) => body.accountPrivateKey)).toEqual(signers.map((signer) => signer.privateKey));
-    expect(createAccount).toHaveBeenCalledOnce();
+    expect(importAccount).toHaveBeenCalledOnce();
     expect(state.accounts.guest).toBe(previous);
     const created = state.accounts[state.activeAccountId];
     expect(created.signer).toEqual(signers[2]);
@@ -205,14 +220,14 @@ describe('signUp', () => {
       return { address: 'fresh-address', privateKey: 'fresh-key' };
     });
     await expect(signUp(registration)).rejects.toThrow('account changed');
-    expect(createAccount).not.toHaveBeenCalled();
+    expect(importAccount).not.toHaveBeenCalled();
     expect(state.signUp).not.toHaveBeenCalled();
   });
 
   it('revokes the accepted credential and preserves the prior identity if the new local account cannot be created', async () => {
     const original = state.accounts.guest;
     original.forgeHosting = { signedOut: true };
-    vi.mocked(createAccount).mockRejectedValueOnce(new Error('storage unavailable'));
+    vi.mocked(importAccount).mockRejectedValueOnce(new Error('storage unavailable'));
     await expect(signUp(registration)).rejects.toThrow('registered but could not be saved');
     expect(state.signUp).toHaveBeenCalledOnce();
     expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'new-key');
@@ -245,9 +260,9 @@ describe('signUp', () => {
     expect(state.activeAccountId).toBe(selection === 'account' ? 'other' : 'guest');
     expect(state.accounts.guest.forgeHosting).toEqual({ signedOut: true });
     expect(state.accounts.other.forgeHosting).toBeUndefined();
-    const registered = Object.values(state.accounts).find((account) => account.signer?.address === 'restored-address');
+    const registered = Object.values(state.accounts).find((account) => account.signer?.address === 'generated-1');
     expect(isSignedInAccount(registered)).toBe(true);
-    await vi.waitFor(() => expect(getHostedProfile(state.accounts[registered!.id])?.address).toBe('restored-address'));
+    await vi.waitFor(() => expect(getHostedProfile(state.accounts[registered!.id])?.address).toBe('generated-1'));
   });
 
   it('preserves a safe server authentication error and the local identity on failed signup', async () => {
@@ -276,6 +291,39 @@ describe('signUp', () => {
     state.accounts.guest.pkcOptions = { pkcRpcClientsOptions: ['ws://localhost:9138'] };
     await expect(signUp(registration)).rejects.toThrow('unavailable');
     expect(state.signUp).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(['signup', 'login'])('local signer import after %s', (flow) => {
+  it('leaves the original account list intact after a failed signer write and adds one identity on retry', async () => {
+    const original = state.accounts.guest;
+    original.history = ['original post'];
+    if (flow === 'signup') {
+      original.forgeHosting = { signedOut: true };
+      state.createSigner.mockResolvedValueOnce({ address: 'restored-address', privateKey: 'restored-key' });
+    }
+    const failure = new Error('signer write failed');
+    vi.mocked(importAccount).mockRejectedValueOnce(failure);
+    vi.mocked(setAccount).mockImplementationOnce(async (account) => {
+      if (account.signer.address === 'restored-address' && !account.forgeHosting?.signedIn) throw failure;
+      await saveAccount(account);
+    });
+    await expect(flow === 'signup' ? signUp(registration) : logIn(credentials)).rejects.toThrow(
+      flow === 'signup' ? 'registered but could not be saved' : failure.message,
+    );
+    expect(Object.keys(state.accounts)).toEqual(['guest']);
+    expect(state.activeAccountId).toBe('guest');
+    expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'new-key');
+
+    // The remote signup may already be accepted, so both flows recover by logging in.
+    await logIn(credentials);
+    expect(Object.keys(state.accounts)).toHaveLength(2);
+    expect(state.accounts.guest).toBe(original);
+    expect(state.accounts.guest.history).toEqual(['original post']);
+    const restored = state.accounts[state.activeAccountId];
+    expect(restored.signer).toEqual({ address: 'restored-address', privateKey: 'restored-key' });
+    expect(restored.author.wallets.eth.address).toBe('wallet-for-restored-key');
+    expect(restored.history).toBeUndefined();
   });
 });
 
@@ -310,7 +358,7 @@ describe('logIn', () => {
     expect(state.accounts.previous.author.displayName).toBe('Local name');
     expect(state.accounts.previous.forgeHosting).toMatchObject({ profile: existingProfile, authKeys: { [HOST]: 'new-key', 'wss://other.example': 'other-key' } });
     expect(state.accounts.previous.forgeHosting.signedOut).toBeUndefined();
-    expect(createAccount).not.toHaveBeenCalled();
+    expect(importAccount).not.toHaveBeenCalled();
   });
 
   it.each(['absent', 'offline'])('does not fabricate or create a profile when lookup is %s and permits recovery', async (result) => {
@@ -401,7 +449,7 @@ describe('logIn', () => {
     await expect(logIn(credentials)).rejects.toBe(error);
     expect(state.accounts.guest).toBe(original);
     expect(state.activeAccountId).toBe('guest');
-    expect(createAccount).not.toHaveBeenCalled();
+    expect(importAccount).not.toHaveBeenCalled();
     expect(state.lookup).not.toHaveBeenCalled();
   });
 
@@ -413,7 +461,7 @@ describe('logIn', () => {
     });
     await expect(logIn(credentials)).rejects.toThrow('account changed');
     expect(state.activeAccountId).toBe('other');
-    expect(createAccount).not.toHaveBeenCalled();
+    expect(importAccount).not.toHaveBeenCalled();
     expect(state.logOut).toHaveBeenCalledWith(HOST, 'new-key');
   });
 
@@ -451,20 +499,37 @@ describe('logOut', () => {
   it.each(['create guest', 'save guest', 'activate guest', 'clear session'])('keeps the registered account signed in when local logout fails at %s', async (step) => {
     state.accounts.guest.forgeHosting = signedIn();
     const error = new Error('storage unavailable');
-    if (step === 'create guest') vi.mocked(createAccount).mockRejectedValueOnce(error);
+    if (step === 'create guest') state.createSigner.mockRejectedValueOnce(error);
+    if (step === 'save guest') vi.mocked(importAccount).mockRejectedValueOnce(error);
     if (step === 'activate guest') vi.mocked(setActiveAccount).mockRejectedValueOnce(error);
     vi.mocked(setAccount).mockImplementation(async (account) => {
-      if ((step === 'save guest' && account.forgeHosting?.browsingGuest) || (step === 'clear session' && account.forgeHosting?.signedOut)) throw error;
+      if (step === 'clear session' && account.forgeHosting?.signedOut) throw error;
       await saveAccount(account);
     });
     await expect(logOut()).rejects.toBe(error);
     expect(state.activeAccountId).toBe('guest');
     expect(isSignedInAccount(state.accounts.guest)).toBe(true);
     expect(state.logOut).not.toHaveBeenCalled();
+    if (step === 'save guest') expect(Object.keys(state.accounts)).toEqual(['guest']);
     vi.mocked(setAccount).mockImplementation(saveAccount);
     await logOut();
+    expect(Object.keys(state.accounts)).toHaveLength(2);
+    expect(state.accounts[state.activeAccountId].forgeHosting.browsingGuest).toBe(true);
     expect(state.activeAccountId).not.toBe('guest');
     expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'saved-key');
+  });
+
+  it('refuses a colliding guest signer without selecting or changing the registered identity', async () => {
+    const original = state.accounts.guest;
+    original.forgeHosting = signedIn();
+    state.createSigner.mockResolvedValueOnce(original.signer);
+    await expect(logOut()).rejects.toThrow('different signing key');
+    expect(Object.keys(state.accounts)).toEqual(['guest']);
+    expect(state.activeAccountId).toBe('guest');
+    expect(state.accounts.guest).toBe(original);
+    expect(isSignedInAccount(original)).toBe(true);
+    expect(importAccount).not.toHaveBeenCalled();
+    expect(state.logOut).not.toHaveBeenCalled();
   });
 
   it('restores both disk and memory before switching back when clearing logout writes the record and then rejects', async () => {
@@ -495,8 +560,10 @@ describe('logOut', () => {
       if (name === state.accounts.guest.name) throw new Error('switch back failed');
       await activateAccount(name);
     });
-    const error = await logOut().catch((error: unknown) => error);
-    expect(error).toHaveProperty('retry', expect.any(Function));
+    await expect(logOut()).rejects.toThrow('switch back failed');
+    const pending = useGuestLogoutRecovery.getState().pending;
+    expect(pending?.guestId).toBe(state.activeAccountId);
+    expect(state.accountListeners.size).toBe(1);
     expect(state.activeAccountId).not.toBe('guest');
     vi.mocked(setAccount).mockImplementation(saveAccount);
     if (next === 'new session') state.accounts.guest.forgeHosting = signedIn('replacement-key');
@@ -504,7 +571,11 @@ describe('logOut', () => {
       state.accounts.other = makeAccount('other');
       state.activeAccountId = 'other';
     }
-    await (error as { retry: () => Promise<void> }).retry();
+    for (const listener of state.accountListeners) listener();
+    if (next !== 'retry') expect(useGuestLogoutRecovery.getState().pending).toBeUndefined();
+    await pending!.retry();
+    expect(useGuestLogoutRecovery.getState().pending).toBeUndefined();
+    expect(state.accountListeners.size).toBe(0);
     if (next === 'retry') {
       expect(state.accounts.guest.forgeHosting.signedOut).toBe(true);
       expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'saved-key');
@@ -546,7 +617,7 @@ describe('logOut', () => {
     await logOut();
     expect(state.activeAccountId).toBe(browsingId);
     expect(Object.keys(state.accounts)).toHaveLength(2);
-    expect(createAccount).toHaveBeenCalledTimes(1);
+    expect(importAccount).toHaveBeenCalledTimes(1);
   });
 
   it('subsequent signup uses the new guest key and leaves signed-out histories intact', async () => {

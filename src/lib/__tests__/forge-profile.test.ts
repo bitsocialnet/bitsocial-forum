@@ -107,6 +107,8 @@ describe('Forge profile transport', () => {
     const failed = vi.fn();
     void hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY }).catch(failed);
     await vi.advanceTimersByTimeAsync(20_000);
+    const stalledCall = pkc.createCommunity.mock.lastCall;
+    expect(stalledCall?.[1].abortSignal.aborted).toBe(true);
     expect(failed).toHaveBeenCalledWith(new Error('The profile host did not answer in time.'));
     expect(pkc.destroy).toHaveBeenCalledOnce();
   });

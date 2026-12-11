@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Account } from '@bitsocial/bitsocial-react-hooks';
+import { setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
+import { logOutOnForge } from '../../../lib/forge-account';
 import { hostProfileOnForge } from '../../../lib/forge-profile';
 import * as forgeAccount from '../../../stores/forge-account';
 import { useAccountDialog } from '../../../stores/use-account-dialog';
@@ -25,13 +26,20 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@bitsocial/bitsocial-react-hooks', () => ({
   useAccount: () => testState.accounts[testState.activeId],
-  setAccount: async (account: Account) => {
+  setAccount: vi.fn(async (account: Account) => {
     testState.accounts[account.id] = account;
-  },
+  }),
+  setActiveAccount: vi.fn(async (name: string) => {
+    testState.activeId = Object.values(testState.accounts).find((item) => item.name === name)!.id;
+  }),
   useAccountComments: () => ({ accountComments: testState.accountComments }),
 }));
 vi.mock('@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js', () => ({
-  default: { getState: () => testState },
+  default: { getState: () => ({ ...testState, activeAccountId: testState.activeId }), subscribe: () => () => {} },
+}));
+vi.mock('../../../lib/forge-account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/forge-account')>()),
+  logOutOnForge: vi.fn(async () => {}),
 }));
 vi.mock('../../../lib/forge-profile', () => ({
   getForgeRpcUrl: () => testState.forgeUrl,
@@ -177,28 +185,46 @@ describe('Profile', () => {
     }
   });
 
-  it('retries the original logout from the guest screen when session cleanup and switching back both fail', async () => {
+  it('recovers the original logout after navigating away from Profile and back as the guest', async () => {
     signInLocally();
-    testState.accounts.guest = { id: 'guest', signer: { address: 'separate-key' } };
-    const retry = vi.fn(async () => {});
-    const logout = vi.spyOn(forgeAccount, 'logOut').mockImplementationOnce(async () => {
-      testState.activeId = 'guest';
-      throw new forgeAccount.RecoverableLogoutError(retry);
-    });
-    try {
-      await render();
-      const button = [...container.querySelectorAll('button')].find((button) => button.textContent === 'auth.logout')!;
-      await act(async () => button.click());
-      expect(container.textContent).toContain('auth.guestTitle');
-      const retryButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'auth.retryLogout');
-      expect(retryButton).toBeDefined();
-      await act(async () => retryButton!.click());
-      expect(retry).toHaveBeenCalledOnce();
-      expect(logout).toHaveBeenCalledOnce();
-      expect(container.querySelector('[role="alert"]')).toBeNull();
-    } finally {
-      logout.mockRestore();
-    }
+    testState.accounts.one.name = 'Registered';
+    testState.accounts.guest = { id: 'guest', name: 'Guest', signer: { address: 'separate-key' }, forgeHosting: { browsingGuest: true } };
+    vi.mocked(setAccount).mockRejectedValueOnce(new Error('clear unavailable'));
+    vi.mocked(setActiveAccount)
+      .mockImplementationOnce(async () => {
+        testState.activeId = 'guest';
+      })
+      .mockRejectedValueOnce(new Error('switch back unavailable'));
+    await act(async () =>
+      root.render(
+        <MemoryRouter initialEntries={['/profile']}>
+          <Link to='/section'>Section</Link>
+          <Link to='/profile'>Profile</Link>
+          <Routes>
+            <Route path='/profile' element={<Profile />} />
+            <Route path='/section' element={<p>Section content</p>} />
+          </Routes>
+        </MemoryRouter>,
+      ),
+    );
+    const click = async (label: string) => {
+      const control = [...container.querySelectorAll<HTMLElement>('button, a')].find((element) => element.textContent === label);
+      expect(control).toBeDefined();
+      await act(async () => control!.click());
+    };
+    await click('auth.logout');
+    expect(container.textContent).toContain('auth.guestTitle');
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('auth.logoutFailed');
+    await click('Section');
+    expect(container.textContent).toContain('Section content');
+    expect(container.textContent).not.toContain('auth.guestTitle');
+    await click('Profile');
+    expect(container.textContent).toContain('auth.guestTitle');
+    await click('auth.retryLogout');
+    expect(testState.accounts.one.forgeHosting.signedOut).toBe(true);
+    expect(logOutOnForge).toHaveBeenCalledWith(testState.forgeUrl, 'saved-key');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).not.toContain('auth.retryLogout');
   });
 
   it('respects an account configured with its own RPC node', async () => {

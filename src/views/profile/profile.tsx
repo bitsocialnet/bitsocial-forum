@@ -9,11 +9,11 @@ import { Button } from '../../components/button';
 import { HOME_BANNER } from '../../lib/banners';
 import { getShortAddress } from '../../lib/community-identifier';
 import { formatFullDate, formatShortAge } from '../../lib/time';
-import { isSignedInAccount, logOut, RecoverableLogoutError } from '../../stores/forge-account';
+import { getForgeSessionKey, isSignedInAccount, logOut, useGuestLogoutRecovery } from '../../stores/forge-account';
 import { showAccountDialog } from '../../stores/use-account-dialog';
 import { createForgeProfile, getHostedProfile, getProfileHost, readForgeHosting, useForgeProfileStore } from '../../stores/use-forge-profile-store';
 
-type LogoutAttempt = { sessionKey: string; status: 'busy' | 'failed'; retry?: () => Promise<void> };
+type LogoutAttempt = { sessionKey: string; status: 'busy' | 'failed' };
 
 const panelHeadingClassName = 'font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground';
 
@@ -28,13 +28,15 @@ export default function Profile() {
   const [logout, setLogout] = useState<LogoutAttempt>();
 
   const account = useAccount();
+  const { pending, retrying } = useGuestLogoutRecovery();
+  const guestRecovery = pending && pending.guestId === account?.id ? pending : undefined;
   const { accountComments } = useAccountComments();
   const address: string | undefined = account?.author?.address;
   const displayName: string | undefined = account?.author?.displayName;
   const profile = getHostedProfile(account);
   const host = getProfileHost(account);
   const session = isSignedInAccount(account) ? readForgeHosting(account).signedIn : undefined;
-  const sessionKey = session && JSON.stringify([account.id, session.forgeRpcUrl, session.credentialId ?? session.signedInAt]);
+  const sessionKey = session && getForgeSessionKey(account.id, session);
   const progress = useForgeProfileStore((state) => state.byAccount[account?.id]);
   const comments = [...(accountComments ?? [])].reverse();
   const now = Date.now();
@@ -43,18 +45,19 @@ export default function Profile() {
   if (sessionKey && logout && logout.sessionKey !== sessionKey) setLogout(undefined);
 
   async function signOut(target: string, retry?: () => Promise<void>) {
-    const attempt: LogoutAttempt = { sessionKey: target, status: 'busy', retry };
+    const attempt: LogoutAttempt = { sessionKey: target, status: 'busy' };
     setLogout(attempt);
     try {
       await (retry ?? logOut)();
       setLogout((current) => (current === attempt ? undefined : current));
-    } catch (error) {
-      const retryLogout = error instanceof RecoverableLogoutError ? error.retry : retry;
-      setLogout((current) => (current === attempt ? { ...attempt, status: 'failed', retry: retryLogout } : current));
+    } catch {
+      const storedRecovery = useGuestLogoutRecovery.getState().pending?.sessionKey === target;
+      const failure: LogoutAttempt | undefined = storedRecovery ? undefined : { ...attempt, status: 'failed' };
+      setLogout((current) => (current === attempt ? failure : current));
     }
   }
 
-  const logoutError = logout?.status === 'failed' && <span role='alert'>{t('auth.logoutFailed')}</span>;
+  const logoutError = (logout?.status === 'failed' || (guestRecovery && !retrying)) && <span role='alert'>{t('auth.logoutFailed')}</span>;
 
   if (host && !sessionKey) {
     return (
@@ -63,8 +66,8 @@ export default function Profile() {
         <p className='mt-2 text-sm text-muted-foreground'>{t('auth.guestDescription')}</p>
         {logoutError}
         <div className='mt-5 flex flex-wrap gap-3'>
-          {logout?.retry && (
-            <Button type='button' variant='outline' disabled={logout.status === 'busy'} onClick={() => void signOut(logout.sessionKey, logout.retry)}>
+          {guestRecovery && (
+            <Button type='button' variant='outline' disabled={retrying} onClick={() => void signOut(guestRecovery.sessionKey, guestRecovery.retry)}>
               {t('auth.retryLogout')}
             </Button>
           )}
