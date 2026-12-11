@@ -1,0 +1,250 @@
+import { createAccount, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
+import accountsStore from '@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js';
+import { logInOnForge, logOutOnForge, normalizeEmail, signUpOnForge, type ForgeSignIn } from '../lib/forge-account';
+import { lookupForgeProfile } from '../lib/forge-profile';
+import { getTurnstileToken } from '../lib/forge-turnstile';
+import {
+  createForgeProfile,
+  getHostedProfile,
+  getProfileHost,
+  isSignedInAccount,
+  readForgeHosting,
+  resetForgeProfileProgress,
+  setForgeProfileProgress,
+  type ForgeHosting,
+} from './use-forge-profile-store';
+
+export { getForgeAccountErrorCode } from '../lib/forge-account';
+export { isSignedInAccount } from './use-forge-profile-store';
+
+const getAccounts = (): Record<string, Account> => accountsStore.getState().accounts ?? {};
+const getActiveAccount = (): Account | undefined => getAccounts()[accountsStore.getState().activeAccountId ?? ''];
+const accountChanged = () => new Error('The active account changed. Please try again.');
+const PROFILE_SETUP_ERROR = 'The profile could not be set up. Please retry from your profile.';
+
+// Authentication mutates a single local session at a time, including when two views call an action.
+let changingSession = false;
+const changeSession = async <T>(operation: (release: () => void) => Promise<T>): Promise<T> => {
+  if (changingSession) throw new Error('An account request is already in progress.');
+  changingSession = true;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    changingSession = false;
+  };
+  try {
+    return await operation(release);
+  } finally {
+    release();
+  }
+};
+
+const requireAccount = () => {
+  const account = getActiveAccount();
+  if (!account?.id || !account.signer?.privateKey) throw new Error('The account is not ready. Please reload and try again.');
+  const host = getProfileHost(account);
+  if (!host) throw new Error('Account sign-in is unavailable for this node.');
+  return { account, host };
+};
+
+const currentAccount = (accountId: string, address: string) => {
+  const account = getAccounts()[accountId];
+  if (account?.signer?.address !== address) throw accountChanged();
+  return account;
+};
+
+/** Generated accounts are kept separately, so replacing a signer never transfers another identity's history. */
+const createGuest = async (forBrowsing = false): Promise<Account> => {
+  const before = new Set(Object.keys(getAccounts()));
+  await createAccount();
+  const created = Object.values(getAccounts()).find((account) => !before.has(account.id));
+  if (!created) throw new Error('Could not create an account on this device.');
+  if (!forBrowsing) return created;
+  await setAccount({ ...created, forgeHosting: { ...readForgeHosting(created), browsingGuest: true } });
+  return currentAccount(created.id, created.signer.address);
+};
+
+const findBrowsingGuest = (accountId: string) =>
+  Object.values(getAccounts()).find((account) => {
+    const hosting = readForgeHosting(account);
+    return (
+      account.id !== accountId &&
+      getProfileHost(account) &&
+      hosting.browsingGuest &&
+      !hosting.signedIn &&
+      !hosting.signedOut &&
+      !hosting.profile &&
+      !Object.keys(hosting.authKeys ?? {}).length
+    );
+  });
+
+const withSession = (hosting: ForgeHosting, host: string, email: string, session: ForgeSignIn): ForgeHosting => {
+  const { signedOut: _signedOut, browsingGuest: _browsingGuest, ...rest } = hosting;
+  return {
+    ...rest,
+    authKeys: { ...hosting.authKeys, [host]: session.authKey },
+    signedIn: {
+      forgeRpcUrl: host,
+      email: normalizeEmail(email),
+      ...(session.credentialId ? { credentialId: session.credentialId } : {}),
+      signedInAt: Date.now(),
+    },
+  };
+};
+
+const revoke = async (host: string, authKey: string) => {
+  await logOutOnForge(host, authKey).catch(() => {});
+};
+
+export type SignUpResult = { profileError?: string };
+
+export const signUp = ({ email, password, displayName }: { email: string; password: string; displayName: string }): Promise<SignUpResult> =>
+  changeSession(async (release) => {
+    const { account: active, host } = requireAccount();
+    if (isSignedInAccount(active)) throw new Error('This account is already signed in.');
+    // A previous registered identity must never be enrolled under a second email address.
+    const previousHosting = readForgeHosting(active);
+    const account = previousHosting.signedOut || previousHosting.signedIn ? await createGuest() : active;
+    const accountId: string = account.id;
+    const address: string = account.signer.address;
+    const siteKey = import.meta.env.VITE_FORGE_RPC_TURNSTILE_SITEKEY?.trim();
+    const turnstileToken = siteKey ? await getTurnstileToken(siteKey) : undefined;
+    if (getActiveAccount()?.id !== active.id) throw accountChanged();
+    if (getProfileHost(currentAccount(accountId, address)) !== host) throw accountChanged();
+    const session = await signUpOnForge({
+      forgeRpcUrl: host,
+      email,
+      password,
+      accountPrivateKey: account.signer.privateKey,
+      displayName: displayName.trim(),
+      turnstileToken,
+    });
+    const previous = readForgeHosting(account);
+    try {
+      const current = currentAccount(accountId, address);
+      await setAccount({
+        ...current,
+        author: { ...current.author, displayName: displayName.trim() },
+        forgeHosting: withSession(readForgeHosting(current), host, email, session),
+      });
+      // A manually selected account stays selected while the original identity finishes setup.
+      if (accountId !== active.id && getActiveAccount()?.id === active.id) {
+        await setActiveAccount(currentAccount(accountId, address).name);
+      }
+    } catch {
+      await restoreSession(accountId, address, host, session.authKey, previous).catch(() => {});
+      await revoke(host, session.authKey);
+      throw new Error('The account was registered but could not be saved on this device. Log in to recover it.');
+    }
+    release();
+    const created = await createForgeProfile(accountId);
+    return created ? {} : { profileError: PROFILE_SETUP_ERROR };
+  });
+
+const restoreSession = async (accountId: string, address: string, host: string, authKey: string, previous: ForgeHosting) => {
+  const current = currentAccount(accountId, address);
+  const hosting = readForgeHosting(current);
+  if (hosting.authKeys?.[host] !== authKey) {
+    if (!hosting.signedIn && !hosting.signedOut) {
+      const { browsingGuest: _browsingGuest, ...rest } = hosting;
+      await setAccount({ ...current, forgeHosting: { ...rest, signedOut: true } });
+    }
+    return;
+  }
+  const { signedIn: _signedIn, signedOut: _signedOut, browsingGuest: _browsingGuest, ...rest } = hosting;
+  const authKeys = { ...hosting.authKeys };
+  if (previous.authKeys?.[host]) authKeys[host] = previous.authKeys[host];
+  else delete authKeys[host];
+  await setAccount({
+    ...current,
+    forgeHosting: {
+      ...rest,
+      authKeys,
+      ...(previous.signedIn ? { signedIn: previous.signedIn } : {}),
+      ...(!previous.signedIn ? { signedOut: true } : {}),
+    },
+  });
+};
+
+/** Login only reads the remote profile; an absent or unfinished profile remains explicitly retryable. */
+const restoreProfile = async (accountId: string, address: string, host: string, authKey: string) => {
+  const matchesSession = (account: Account | undefined) =>
+    account?.signer?.address === address && readForgeHosting(account).signedIn?.forgeRpcUrl === host && readForgeHosting(account).authKeys?.[host] === authKey;
+  try {
+    const found = await lookupForgeProfile({ forgeRpcUrl: host, authKey, address });
+    const current = getAccounts()[accountId];
+    if (!matchesSession(current)) return;
+    if (found) {
+      const title = found.title?.trim();
+      await setAccount({
+        ...current,
+        ...(title && !current.author?.displayName ? { author: { ...current.author, displayName: title } } : {}),
+        forgeHosting: { ...readForgeHosting(current), profile: getHostedProfile(current) ?? found.profile },
+      });
+    }
+    setForgeProfileProgress(accountId, found || getHostedProfile(current) ? undefined : 'failed');
+  } catch {
+    const current = getAccounts()[accountId];
+    if (matchesSession(current)) setForgeProfileProgress(accountId, getHostedProfile(current) ? undefined : 'failed');
+  }
+};
+
+export const logIn = ({ email, password }: { email: string; password: string }): Promise<void> =>
+  changeSession(async (release) => {
+    const { account: active, host } = requireAccount();
+    if (!active.pkc?.createSigner) throw new Error('The account is not ready. Please reload and try again.');
+    const session = await logInOnForge({ forgeRpcUrl: host, email, password });
+    let target: Account | undefined;
+    let previousHosting: ForgeHosting | undefined;
+    try {
+      if (getActiveAccount()?.id !== active.id) throw accountChanged();
+      currentAccount(active.id, active.signer.address);
+      const signer = await active.pkc.createSigner({ privateKey: session.privateKey, type: 'ed25519' });
+      if (getActiveAccount()?.id !== active.id) throw accountChanged();
+      target = Object.values(getAccounts()).find((candidate) => candidate.signer?.address === signer.address);
+      if (!target) {
+        const generated = await createGuest();
+        // Generated wallet proofs belong to the discarded key. The hooks regenerate proofs for the imported signer.
+        await setAccount({ ...generated, signer, author: { address: signer.address } });
+        target = currentAccount(generated.id, signer.address);
+      }
+      const current = currentAccount(target.id, signer.address);
+      if (getProfileHost(current) !== host) throw new Error('Account sign-in is unavailable for this node.');
+      previousHosting = readForgeHosting(current);
+      await setAccount({ ...current, forgeHosting: withSession(previousHosting, host, email, session) });
+      if (getActiveAccount()?.id !== active.id) throw accountChanged();
+      await setActiveAccount(currentAccount(target.id, signer.address).name);
+    } catch (error) {
+      if (target && previousHosting) await restoreSession(target.id, target.signer.address, host, session.authKey, previousHosting).catch(() => {});
+      await revoke(host, session.authKey);
+      throw error;
+    }
+    resetForgeProfileProgress(target.id);
+    release();
+    await restoreProfile(target.id, target.signer.address, host, session.authKey);
+  });
+
+export const logOut = (): Promise<void> =>
+  changeSession(async (release) => {
+    const account = getActiveAccount();
+    if (!account) return;
+    const hosting = readForgeHosting(account);
+    const signedIn = hosting.signedIn;
+    if (!signedIn) return;
+    const authKey = hosting.authKeys?.[signedIn.forgeRpcUrl];
+    const { signedIn: _signedIn, ...rest } = hosting;
+    const authKeys = { ...hosting.authKeys };
+    delete authKeys[signedIn.forgeRpcUrl];
+    await setAccount({ ...account, forgeHosting: { ...rest, authKeys, signedOut: true } });
+    resetForgeProfileProgress(account.id);
+    try {
+      if (getActiveAccount()?.id === account.id) {
+        const guest = findBrowsingGuest(account.id) ?? (await createGuest(true));
+        if (getActiveAccount()?.id === account.id) await setActiveAccount(guest.name);
+      }
+    } finally {
+      release();
+      if (authKey) await revoke(signedIn.forgeRpcUrl, authKey);
+    }
+  });

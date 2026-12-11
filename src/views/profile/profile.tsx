@@ -1,5 +1,6 @@
 import { useAccount, useAccountComments, type Comment } from '@bitsocial/bitsocial-react-hooks';
-import { Server, UserPlus } from 'lucide-react';
+import { Server } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import Avatar from '../../components/avatar';
@@ -8,6 +9,9 @@ import { Button } from '../../components/button';
 import { HOME_BANNER } from '../../lib/banners';
 import { getShortAddress } from '../../lib/community-identifier';
 import { formatFullDate, formatShortAge } from '../../lib/time';
+import { isSignedInAccount, logOut } from '../../stores/forge-account';
+import { showAccountDialog } from '../../stores/use-account-dialog';
+import { createForgeProfile, getHostedProfile, getProfileHost, useForgeProfileStore } from '../../stores/use-forge-profile-store';
 
 const panelHeadingClassName = 'font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground';
 
@@ -17,16 +21,58 @@ function getCommentPath(comment: Comment): string | undefined {
   return `/c/${comment.communityAddress}/t/${comment.postCid ?? comment.cid}`;
 }
 
-// The active account's profile. The profile node (an author community hosted by Forge RPC or the
-// user's own node) is not built yet, so that card describes it and its action is disabled.
+function AccountSession({ email }: { email: string }) {
+  const { t } = useTranslation();
+  const [logoutState, setLogoutState] = useState<'idle' | 'busy' | 'failed'>('idle');
+
+  async function signOut() {
+    setLogoutState('busy');
+    try {
+      await logOut();
+      setLogoutState('idle');
+    } catch {
+      setLogoutState('failed');
+    }
+  }
+
+  return (
+    <div className='flex flex-wrap items-center gap-3 border-t border-border/50 px-6 py-3 text-sm'>
+      <span className='min-w-0 break-all text-muted-foreground'>{email}</span>
+      <Button type='button' variant='outline' size='sm' disabled={logoutState === 'busy'} onClick={() => void signOut()}>
+        {t('auth.logout')}
+      </Button>
+      {logoutState === 'failed' && <span role='alert'>{t('auth.logoutFailed')}</span>}
+    </div>
+  );
+}
+
 export default function Profile() {
   const { t } = useTranslation();
   const account = useAccount();
   const { accountComments } = useAccountComments();
   const address: string | undefined = account?.author?.address;
   const displayName: string | undefined = account?.author?.displayName;
+  const profile = getHostedProfile(account);
+  const host = getProfileHost(account);
+  const signedIn = isSignedInAccount(account);
+  const progress = useForgeProfileStore((state) => state.byAccount[account?.id]);
   const comments = [...(accountComments ?? [])].reverse();
   const now = Date.now();
+
+  if (host && !signedIn) {
+    return (
+      <section className='glass-panel max-w-xl px-6 py-6'>
+        <h1 className='font-display text-2xl font-semibold'>{t('auth.guestTitle')}</h1>
+        <p className='mt-2 text-sm text-muted-foreground'>{t('auth.guestDescription')}</p>
+        <div className='mt-5 flex gap-3'>
+          <Button onClick={() => showAccountDialog('login')}>{t('auth.login')}</Button>
+          <Button variant='outline' onClick={() => showAccountDialog('signup')}>
+            {t('auth.signup')}
+          </Button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className='flex max-w-3xl flex-col gap-6'>
@@ -42,6 +88,7 @@ export default function Profile() {
           </div>
           <p className='text-sm text-muted-foreground sm:pt-4'>{t('profile.postCount', { count: comments.length })}</p>
         </div>
+        {signedIn && <AccountSession email={account.forgeHosting.signedIn.email} />}
       </section>
 
       <section className='glass-panel px-6 py-5' aria-labelledby='profile-node'>
@@ -49,25 +96,30 @@ export default function Profile() {
           <h2 id='profile-node' className={panelHeadingClassName}>
             {t('profile.nodeTitle')}
           </h2>
-          <span className='rounded-full border border-border px-2.5 text-xs leading-6 text-muted-foreground'>{t('profile.nodeStatus')}</span>
+          <span className='rounded-full border border-border px-2.5 text-xs leading-6 text-muted-foreground' role='status'>
+            {profile ? t('profile.nodeCreated') : progress === 'creating' ? t('profile.nodeCreating') : t('profile.nodeStatus')}
+          </span>
         </div>
         <p className='mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground'>{t('profile.nodeDescription')}</p>
-        <ul className='mt-3 flex flex-col gap-1.5 text-sm text-muted-foreground'>
-          <li className='flex items-center gap-2'>
+        {profile ? (
+          <Link to={`/c/${profile.address}`} className='mt-3 inline-flex max-w-full items-center gap-2 text-sm text-muted-foreground hover:text-blue-glow'>
             <Server aria-hidden className='h-4 w-4 shrink-0' />
-            {t('profile.nodeHosting')}
-          </li>
-          <li className='flex items-center gap-2'>
-            <UserPlus aria-hidden className='h-4 w-4 shrink-0' />
-            {t('profile.nodeLink', { link: address ? `forum.bitsocial.net/#/u/${getShortAddress(address)}` : 'forum.bitsocial.net/#/u/…' })}
-          </li>
-        </ul>
-        <div className='mt-5 flex items-center gap-3'>
-          <Button disabled title={t('profile.nodeComingSoon')}>
-            {t('profile.createNode')}
-          </Button>
-          <span className='text-xs text-muted-foreground'>{t('profile.nodeComingSoon')}</span>
-        </div>
+            <span className='break-all'>{profile.address}</span>
+          </Link>
+        ) : (
+          <div className='mt-5 flex flex-wrap items-center gap-3'>
+            <Button disabled={!host || progress === 'creating'} onClick={() => void createForgeProfile(account.id)}>
+              {t('profile.createNode')}
+            </Button>
+            {progress === 'failed' ? (
+              <span role='alert' className='text-sm text-muted-foreground'>
+                {t('profile.nodeFailed')}
+              </span>
+            ) : !host && account?.id ? (
+              <span className='text-sm text-muted-foreground'>{t('profile.nodeUnavailable')}</span>
+            ) : null}
+          </div>
+        )}
       </section>
 
       <section className='glass-panel px-6 py-5' aria-labelledby='profile-posts'>
