@@ -279,6 +279,50 @@ describe('logIn', () => {
     expect(useForgeProfileStore.getState().byAccount.previous).toBeUndefined();
   });
 
+  it('finishes login while profile lookup is pending and ignores its result after logout', async () => {
+    let finishLookup!: (result: { profile: ReturnType<typeof profile> }) => void;
+    state.lookup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishLookup = resolve;
+        }),
+    );
+    await logIn(credentials);
+    expect(state.lookup).toHaveBeenCalledOnce();
+    const accountId = state.activeAccountId;
+    expect(isSignedInAccount(state.accounts[accountId])).toBe(true);
+    await logOut();
+    finishLookup({ profile: profile('restored-address') });
+    await Promise.resolve();
+    expect(getHostedProfile(state.accounts[accountId])).toBeUndefined();
+  });
+
+  it('keeps an explicit profile retry in progress if the background lookup fails', async () => {
+    let rejectLookup!: (error: Error) => void;
+    state.lookup.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectLookup = reject;
+        }),
+    );
+    await logIn(credentials);
+    const accountId = state.activeAccountId;
+    let finishCreation!: (value: ReturnType<typeof profile>) => void;
+    state.hostProfile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCreation = resolve;
+        }),
+    );
+    const retry = createForgeProfile(accountId);
+    rejectLookup(new Error('offline'));
+    await Promise.resolve();
+    expect(useForgeProfileStore.getState().byAccount[accountId]).toBe('creating');
+    await expect(createForgeProfile(accountId)).resolves.toBe(false);
+    finishCreation(profile('restored-address'));
+    await expect(retry).resolves.toBe(true);
+  });
+
   it('does not import or switch identities after bad credentials', async () => {
     const error = Object.assign(new Error('Invalid email or password.'), { code: 'invalid_login' });
     state.logIn.mockRejectedValueOnce(error);

@@ -11,6 +11,7 @@ import {
   readForgeHosting,
   resetForgeProfileProgress,
   setForgeProfileProgress,
+  useForgeProfileStore,
   type ForgeHosting,
 } from './use-forge-profile-store';
 
@@ -192,12 +193,14 @@ const restoreProfile = async (accountId: string, address: string, host: string, 
     });
   } catch {
     const current = getAccounts()[accountId];
-    if (matchesSession(current)) setForgeProfileProgress(accountId, getHostedProfile(current) ? undefined : 'failed');
+    if (matchesSession(current) && !getHostedProfile(current) && !useForgeProfileStore.getState().byAccount[accountId]) {
+      setForgeProfileProgress(accountId, 'failed');
+    }
   }
 };
 
 export const logIn = ({ email, password }: { email: string; password: string }): Promise<void> =>
-  changeSession(async (release) => {
+  changeSession(async () => {
     const { account: active, host } = requireAccount();
     if (!active.pkc?.createSigner) throw new Error('The account is not ready. Please reload and try again.');
     const session = await logInOnForge({ forgeRpcUrl: host, email, password });
@@ -227,8 +230,7 @@ export const logIn = ({ email, password }: { email: string; password: string }):
       throw error;
     }
     resetForgeProfileProgress(target.id);
-    release();
-    await restoreProfile(target.id, target.signer.address, host, session.authKey);
+    void restoreProfile(target.id, target.signer.address, host, session.authKey);
   });
 
 export const logOut = (): Promise<void> =>
