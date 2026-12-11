@@ -11,14 +11,18 @@ export type SearchQuery = {
   community?: string;
 };
 
-const TOKEN_PATTERN = /\b(tag|section|community):(?:"([^"]*)"|(\S+))/gi;
+// Prefer the escaped format when its closing quote ends the token. Old links left backslashes
+// literal, including one just before the closing quote; their value ends at the first quote.
+const TOKEN_PATTERN = /\b(tag|section|community):(?:"((?:[^"\\]|\\.)*)"(?=\s|$)|"([^"]*)"|(\S+))/gi;
 
 export function parseSearchQuery(raw: string): SearchQuery {
   const query: SearchQuery = { text: '', tags: [] };
-  const text = raw.replace(TOKEN_PATTERN, (_match, key: string, quoted: string | undefined, bare: string | undefined) => {
-    const value = (quoted ?? bare ?? '').trim();
-    if (!value) return ' ';
+  const text = raw.replace(TOKEN_PATTERN, (_match, key: string, quoted?: string, legacy?: string, bare?: string) => {
     const name = key.toLowerCase();
+    const exact = quoted === undefined ? (legacy ?? bare ?? '') : quoted.replace(/\\(["\\])/g, '$1');
+    // Tags are peers' flair text and must match exactly; section codes and addresses are trimmed.
+    const value = name === 'tag' ? exact : exact.trim();
+    if (name !== 'tag' && !value) return ' ';
     if (name === 'tag' && !query.tags.includes(value)) query.tags.push(value);
     if (name === 'section') query.section = value;
     if (name === 'community') query.community = value;
@@ -29,7 +33,7 @@ export function parseSearchQuery(raw: string): SearchQuery {
 }
 
 function formatToken(key: string, value: string): string {
-  return /\s/.test(value) ? `${key}:"${value}"` : `${key}:${value}`;
+  return !value || /[\s"\\]/.test(value) ? `${key}:"${value.replace(/["\\]/g, '\\$&')}"` : `${key}:${value}`;
 }
 
 export function formatSearchQuery(query: Partial<SearchQuery>): string {

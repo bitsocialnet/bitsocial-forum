@@ -3,15 +3,17 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { toCommunityIdentifier } from '../lib/community-identifier';
 import { formatShortAge } from '../lib/time';
+import FeedLoadingMessage from './feed-loading-message';
 
 // The newest topic of a section's community, for the categories table's "Latest" column.
 export default function LatestTopic({ communityAddress }: { communityAddress: string }) {
   const { t } = useTranslation();
-  const { feed, hasMore } = useFeed({ communities: [toCommunityIdentifier(communityAddress)], sortType: 'new', postsPerPage: 1 });
+  const communities = [toCommunityIdentifier(communityAddress)];
+  const { feed, hasMore, state } = useFeed({ communities, sortType: 'new', postsPerPage: 1 });
   const topic = feed[0];
 
   if (!topic) {
-    return <span className='text-xs text-muted-foreground'>{hasMore ? t('topics.loading') : t('topics.empty')}</span>;
+    return <span className='text-xs text-muted-foreground'>{hasMore ? <FeedLoadingMessage communities={communities} feedState={state} /> : t('topics.empty')}</span>;
   }
 
   return (
