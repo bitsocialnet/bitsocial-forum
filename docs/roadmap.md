@@ -31,7 +31,8 @@ Update this file in the same change that completes or reshapes an item. Decision
 
 ## M2: Posting
 
-- [ ] Account creation and import using the shared Bitsocial account format
+- [x] Sign up and log in with a Bitsocial email and password on the same Forge host as Seedit
+- [ ] Import an exported Bitsocial account file
 - [ ] New topic with a flair picker that follows the community's `requirePostFlairs`
 - [ ] Reply and quote-reply, edit and delete
 - [ ] Challenge UI for each section's anti-spam challenges
@@ -46,8 +47,10 @@ Update this file in the same change that completes or reshapes an item. Decision
 ## M4: Profiles
 
 - [ ] Desktop build (Electron, as in 5chan) whose built-in node hosts the user's profile community
-- [ ] Forge RPC hosted profiles, created on a user's first post, with export to a self-hosted node
-- [ ] Wire the profile page's "Create profile node" button to Forge RPC or the desktop node
+- [x] Provision a Forge-hosted profile at sign-up and restore the same identity on another device at login
+- [ ] Export a hosted profile to a self-hosted node
+- [x] Create a Forge-hosted author community from the profile page and reopen it at the account's address
+- [ ] Create the profile on the desktop node when the user chooses their own node
 - [ ] `/u/:name` profile pages from author communities, with crossposted history
 
 ## M5: Launch

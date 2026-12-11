@@ -2,7 +2,11 @@ import { useAccount } from '@bitsocial/bitsocial-react-hooks';
 import { useTranslation } from 'react-i18next';
 import { NavLink } from 'react-router-dom';
 import { cn } from '../lib/utils';
+import { isSignedInAccount } from '../stores/forge-account';
+import { showAccountDialog } from '../stores/use-account-dialog';
+import { getProfileHost } from '../stores/use-forge-profile-store';
 import Avatar from './avatar';
+import { Button } from './button';
 
 // The header's account entry point: the active Bitsocial account's avatar and name, linking to its profile.
 export default function ProfileButton() {
@@ -10,6 +14,19 @@ export default function ProfileButton() {
   const account = useAccount();
   const address: string | undefined = account?.author?.address;
   const displayName: string | undefined = account?.author?.displayName;
+
+  if (getProfileHost(account) && !isSignedInAccount(account)) {
+    return (
+      <>
+        <Button size='sm' onClick={() => showAccountDialog('login')}>
+          {t('auth.login')}
+        </Button>
+        <Button size='sm' variant='outline' className='hidden sm:inline-flex' onClick={() => showAccountDialog('signup')}>
+          {t('auth.signup')}
+        </Button>
+      </>
+    );
+  }
 
   return (
     <NavLink

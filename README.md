@@ -4,7 +4,7 @@ The official forum for Bitsocial projects, and the third Bitsocial client after 
 
 Bitsocial discussion is currently split across Telegram, Twitter and GitHub. The forum gives every major project a section of its own, in a client that works like Bitsocial's other apps: serverless, with no global admins, and with content loaded peer-to-peer in the browser.
 
-> **Status: private prerelease.** The forum can read any Bitsocial community and shows the section layout, but posting, section communities and profiles are not built yet. The repository stays private until profiles work through Forge RPC. Progress is tracked in [docs/roadmap.md](docs/roadmap.md).
+> **Status: private prerelease.** The forum reads Bitsocial communities and supports creating a Forge-hosted profile. Posting, public author pages and section communities are still in development. Progress is tracked in [docs/roadmap.md](docs/roadmap.md).
 
 ## How sections work
 
@@ -30,6 +30,10 @@ corepack yarn start
 ```
 
 `yarn start` serves the app at `https://bitsocial-forum.localhost` through Portless. Use `PORTLESS=0 yarn start` to run Vite directly.
+
+To enable Bitsocial email and password sign-in, set `VITE_FORGE_RPC_URL` in `.env.local` to a Forge instance with app-account support and restart Vite. Use Seedit's Forge instance to share accounts between the apps. Configure the Forum page's exact origin in the host's `FORGE_APP_ACCOUNT_ORIGINS`. A local instance can use `ws://127.0.0.1:9876`. Remote instances use `wss://`. If the host requires Turnstile, set `VITE_FORGE_RPC_TURNSTILE_SITEKEY` to its public site key.
+
+Sign-up creates a hosted profile. Existing users can log in with their Seedit credentials to open the same profile. The profile page includes logout and a retry if hosting did not finish.
 
 | Command | What it does |
 |---|---|

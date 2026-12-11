@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Route, Routes } from 'react-router-dom';
+import AccountDialog from './components/account-dialog';
 import Sidebar from './components/sidebar';
 import SiteFooter from './components/site-footer';
 import SiteHeader from './components/site-header';
@@ -24,6 +25,7 @@ export default function App() {
   return (
     <div className='flex min-h-screen flex-col'>
       <SiteHeader isSidebarOpen={isSidebarOpen} onToggleSidebar={() => setIsSidebarOpen((isOpen) => !isOpen)} />
+      <AccountDialog />
       <div className='mx-auto flex w-full max-w-screen-xl flex-1'>
         {isSidebarOpen ? (
           <button type='button' aria-label={t('header.closeSidebar')} onClick={closeSidebar} className='fixed inset-0 top-16 z-20 bg-black/40 lg:hidden' />
