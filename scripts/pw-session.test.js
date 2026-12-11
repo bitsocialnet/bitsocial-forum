@@ -43,6 +43,7 @@ case "\${2:-}" in
     exit "$rc"
     ;;
   close)
+    [ -e "$(dirname "$0")/fail-close" ] && exit 3
     [ "$(cat "$state")" = "$session" ] && printf '' >"$state"
     exit 0
     ;;
@@ -62,7 +63,11 @@ if [ "$1" = "$lock" ] && [ ! -e "$lock.swapped" ]; then
   printf 'verify-webkit\\n' >"$lock/owner"
   echo 2026-01-02T00:00:00Z >"$lock/started-at"
 fi
-exec /bin/mv "$@"
+/bin/mv "$@" || exit $?
+if [ -n "\${FAKE_MOVED_GATE:-}" ] && [ "$1" = "$lock" ]; then
+  : >"$FAKE_MOVED_GATE.waiting"
+  while [ -e "$FAKE_MOVED_GATE" ]; do sleep 0.05; done
+fi
 `;
 
 let tempDir;
@@ -249,7 +254,7 @@ describe('pw-session.sh', () => {
     expect(run('open', 'verify-firefox', 'about:blank').output).toContain("reclaimed stale slot from 'verify-chrome'");
   });
 
-  it('never lets a reclaimer acting on an old verdict remove a fresh lock', async () => {
+  it('holds the slot throughout the liveness check and reclaim', async () => {
     writeLock('verify-chrome', exitedPid()); // stale: its browser and opener are gone
     const gate = path.join(tempDir, 'list-gate');
     fs.writeFileSync(gate, '');
@@ -257,13 +262,16 @@ describe('pw-session.sh', () => {
     const late = startWith({ FAKE_LIST_GATE: gate }, 'open', 'verify-firefox', 'about:blank');
     await waitFor(() => fs.existsSync(`${gate}.waiting`));
 
-    // Meanwhile another open reclaims the stale lock and takes the slot.
-    expect(run('open', 'verify-webkit', 'about:blank').code).toBe(0);
-
-    fs.rmSync(gate); // the stalled open now judges 'verify-chrome' dead
-    expect((await late).code).toBe(75);
-    expect(lockOwner()).toBe('verify-webkit');
-    expect(liveSession()).toBe('verify-webkit');
+    // The liveness check and the reclaim are one operation. A second opener
+    // cannot take the slot before the first finishes its check.
+    try {
+      expect(run('open', 'verify-webkit', 'about:blank').code).toBe(75);
+    } finally {
+      fs.rmSync(gate);
+    }
+    expect((await late).code).toBe(0);
+    expect(lockOwner()).toBe('verify-firefox');
+    expect(liveSession()).toBe('verify-firefox');
   });
 
   it('puts back a lock that replaced the stale one just before the reclaim moved it', async () => {
@@ -273,7 +281,20 @@ describe('pw-session.sh', () => {
     fs.writeFileSync(path.join(shim, 'mv'), SWAPPING_MV, { mode: 0o755 });
     setLiveSession('verify-webkit');
 
-    const late = await startWith({ PATH: `${shim}:${process.env.PATH}` }, 'open', 'verify-firefox', 'about:blank');
+    const gate = path.join(tempDir, 'moved-gate');
+    fs.writeFileSync(gate, '');
+    const reclaiming = startWith({ PATH: `${shim}:${process.env.PATH}`, FAKE_MOVED_GATE: gate }, 'open', 'verify-firefox');
+    await waitFor(() => fs.existsSync(`${gate}.waiting`));
+    let contender;
+    try {
+      // While the fresh owner's directory is staged, the public slot path is empty.
+      contender = run('open', 'third-browser');
+    } finally {
+      fs.rmSync(gate);
+    }
+    const late = await reclaiming;
+    expect(contender.code).toBe(75);
+    expect(fs.existsSync(path.join(tempDir, 'opening-third-browser'))).toBe(false);
     expect(late.code).toBe(75);
     expect(late.output).not.toContain('reclaimed');
     expect(lockOwner()).toBe('verify-webkit');
@@ -305,6 +326,27 @@ describe('pw-session.sh', () => {
     expect(failed.code).toBe(1);
     expect(failed.output).toContain('released browser slot');
     expect(lockExists()).toBe(false);
+  });
+
+  it('aborts a launch and frees the slot when writing its metadata fails', async () => {
+    const shim = path.join(tempDir, 'shim');
+    fs.mkdirSync(shim);
+    fs.writeFileSync(path.join(shim, 'date'), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+
+    const failed = await startWith({ PATH: `${shim}:${process.env.PATH}` }, 'open', 'verify-chrome');
+    expect(failed.code).toBe(1);
+    expect(fs.existsSync(path.join(tempDir, 'opening-verify-chrome'))).toBe(false);
+    expect(lockExists()).toBe(false);
+  });
+
+  it('preserves the live slot when closing the browser fails', () => {
+    run('open', 'verify-chrome');
+    fs.writeFileSync(path.join(tempDir, 'fail-close'), '');
+
+    expect(run('close', 'verify-chrome').code).toBe(3);
+    expect(liveSession()).toBe('verify-chrome');
+    expect(lockOwner()).toBe('verify-chrome');
+    expect(run('open', 'verify-firefox').code).toBe(75);
   });
 
   it('leaves the lock alone when browser liveness cannot be verified', () => {

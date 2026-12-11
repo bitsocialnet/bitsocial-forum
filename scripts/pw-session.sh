@@ -38,14 +38,15 @@ Usage:
   ./scripts/pw-session.sh release <session>
 
 One browser slot is shared by every worktree and repository on this machine.
+Slot operations require Perl with its core flock support on macOS or Linux.
 
   open     Acquire the slot, then start the browser. Exits 75 when the slot is
            held by a live session; --wait polls until it frees (default 300s).
            A slot whose browser is gone is reclaimed automatically.
-  close    Stop the named browser, then release the slot. Always attempts the
-           browser close, even when the lock was already lost, and never
-           releases a slot held by a different session. A slot held under the
-           same name from another workspace is left running.
+  close    Stop the named browser, then release its slot. A failed close keeps
+           the reservation and returns the CLI exit status. If the lock was
+           already lost, the browser close is still attempted. A same-named
+           browser held from another workspace stays running.
   status   Report the holder and whether its browser is still running.
   release  Drop a lock without closing a browser. Normal cleanup uses `close`.
 EOF
@@ -189,8 +190,8 @@ lock_state() {
 # Line 2 of the owner file is the PID of the `open` that took the lock; older
 # copies of this script read line 1 only.
 write_lock_metadata() {
-  printf '%s\n%s\n' "$1" "$$" >"$owner_file"
-  date -u '+%Y-%m-%dT%H:%M:%SZ' >"$started_file"
+  printf '%s\n%s\n' "$1" "$$" >"$owner_file" || return 1
+  date -u '+%Y-%m-%dT%H:%M:%SZ' >"$started_file" || return 1
   printf '%s\n' "$workspace" >"$workspace_file"
 }
 
@@ -205,7 +206,7 @@ print_status() {
   owner="$(current_owner)"
   started="$(sed -n '1p' "$started_file" 2>/dev/null || true)"
   held_workspace="$(sed -n '1p' "$workspace_file" 2>/dev/null || true)"
-  state="$(lock_state "$owner" "$(opener_pid)")"
+  state="${1:-$(lock_state "$owner" "$(opener_pid)")}"
 
   case "$state" in
     starting) echo "pw-session: browser slot is held (browser starting)" ;;
@@ -231,11 +232,24 @@ print_status() {
   esac
 }
 
-# Drop a lock judged stale. The verdict needs a `playwright-cli list` call, so
-# reclaimers take turns through a second directory and re-check the lock inside
-# it. `release` and a new `open` do not take that turn and can replace the lock
-# between the re-check and the move, so the moved lock is checked again: a lock
-# other than the one judged stale is never deleted, and is put back.
+# Hold a kernel lock only during each slot operation. Perl's core flock works
+# on macOS and Linux. The shell keeps the open file description and the kernel
+# unlocks it on exit, even after SIGKILL. The stable guard file is never removed.
+with_slot_guard() (
+  local mode="$1"
+  shift
+  mkdir -p "$(dirname "$lock_dir")" || exit 1
+  exec 9>>"${lock_dir}.flock" || exit 1
+  perl -MFcntl=:flock -e '
+    flock(STDIN, LOCK_EX | ($ARGV[0] eq "try" ? LOCK_NB : 0)) and exit 0;
+    if ($!{EWOULDBLOCK}) { warn "pw-session: another slot operation is in progress\n"; exit 75 }
+    die "pw-session: could not lock slot guard: $!\n";
+  ' "$mode" <&9 || exit $?
+  "$@" 9>&-
+)
+
+# Other checkouts may still use the directory-based reclaim turn. Recheck
+# identity on both sides of the rename when interoperating with older wrappers.
 reclaim_stale_lock() {
   local owner="$1" judged="$2" staged="${lock_dir}.stale.$$"
 
@@ -251,48 +265,56 @@ reclaim_stale_lock() {
   rmdir "$reclaim_dir"
 }
 
-acquire() {
-  local session="$1" wait_seconds="$2" record owner state reclaims=0
+try_acquire() {
+  local session="$1" record owner state
 
-  validate_session "$session"
-  mkdir -p "$(dirname "$lock_dir")"
-
-  SECONDS=0
-  while true; do
-    if mkdir "$lock_dir" 2>/dev/null; then
-      write_lock_metadata "$session"
-      echo "pw-session: acquired browser slot for '$session'"
-      return 0
-    fi
-
-    # Read before the verdict, so a reclaim acts only on the lock it judged.
+  if [ -d "$lock_dir" ]; then
     record="$(lock_record)"
     owner="$(current_owner)"
     state="$(lock_state "$owner" "$(opener_pid)")"
-
-    # Bounded so an unremovable lock directory fails loudly instead of spinning.
-    if [ "$state" = dead ] && [ "$reclaims" -lt 3 ]; then
-      reclaims=$((reclaims + 1))
-      reclaim_stale_lock "${owner:-unknown}" "$record"
-      continue
-    fi
-
-    if [ "$state" = dead ]; then
-      print_status >&2
-      echo "pw-session: could not reclaim the stale slot at $lock_dir; remove it by hand" >&2
-      if [ -d "$reclaim_dir" ]; then
-        echo "pw-session: another reclaim is running or was interrupted: $reclaim_dir" >&2
-      fi
+    if [ "$state" != dead ]; then
+      print_status "$state" >&2
       return 75
     fi
+    reclaim_stale_lock "${owner:-unknown}" "$record"
+  fi
+
+  if ! mkdir "$lock_dir" 2>/dev/null; then
+    print_status >&2
+    echo "pw-session: could not reclaim the stale slot at $lock_dir; inspect it before retrying" >&2
+    if [ -d "$reclaim_dir" ]; then
+      echo "pw-session: another reclaim is running or was interrupted: $reclaim_dir" >&2
+    fi
+    return 75
+  fi
+  if ! write_lock_metadata "$session"; then
+    echo "pw-session: could not record the owner at $lock_dir" >&2
+    rm -f "$owner_file" "$started_file" "$workspace_file"
+    rmdir "$lock_dir"
+    return 1
+  fi
+  echo "pw-session: acquired browser slot for '$session'"
+}
+
+acquire() {
+  local session="$1" wait_seconds="$2" status
+
+  validate_session "$session"
+  SECONDS=0
+  while true; do
+    if with_slot_guard try try_acquire "$session"; then
+      return 0
+    else
+      status=$?
+    fi
+    [ "$status" -eq 75 ] || return "$status"
 
     if [ "$wait_seconds" -gt 0 ] && [ "$SECONDS" -lt "$wait_seconds" ]; then
-      echo "pw-session: slot held by '$owner'; retrying in ${poll_seconds}s (waited ${SECONDS}s of ${wait_seconds}s)" >&2
+      echo "pw-session: retrying in ${poll_seconds}s (waited ${SECONDS}s of ${wait_seconds}s)" >&2
       sleep "$poll_seconds"
       continue
     fi
 
-    print_status >&2
     if [ "$wait_seconds" -gt 0 ]; then
       echo "pw-session: gave up after ${wait_seconds}s; do not bypass the lock" >&2
     else
@@ -328,6 +350,34 @@ release() {
   rm -f "$owner_file" "$started_file" "$workspace_file"
   rmdir "$lock_dir"
   echo "pw-session: released browser slot for '$session'"
+}
+
+close_session() {
+  local session="$1" owner elsewhere close_status
+  validate_session "$session"
+
+  # Cleanup must always stop the browser, even when the lock was lost, so a
+  # failed workflow cannot strand a running engine.
+  owner="$(current_owner)"
+  # The same name held from another workspace is that holder's browser.
+  if [ "$owner" = "$session" ] && elsewhere="$(held_elsewhere)"; then
+    echo "pw-session: '$session' is held from another workspace ($elsewhere); not closing it from $workspace" >&2
+    exit 1
+  fi
+  close_status=0
+  "$playwright_cli" -s="$session" close || close_status=$?
+  if [ "$close_status" -ne 0 ]; then
+    echo "pw-session: closing browser '$session' exited $close_status" >&2
+    return "$close_status"
+  fi
+
+  if [ -z "$owner" ]; then
+    echo "pw-session: browser slot was already free; closed '$session' anyway"
+  elif [ "$owner" = "$session" ]; then
+    release "$session"
+  else
+    echo "pw-session: closed '$session'; left the slot held by '$owner' untouched" >&2
+  fi
 }
 
 command="${1:-}"
@@ -374,7 +424,7 @@ case "$command" in
     # Guarded expansion: Bash 3.2 (macOS /bin/bash) errors on an empty array
     # under `set -u`.
     if ! "$playwright_cli" -s="$session" open ${open_args[@]+"${open_args[@]}"}; then
-      release "$session"
+      with_slot_guard wait release "$session"
       exit 1
     fi
     ;;
@@ -384,36 +434,14 @@ case "$command" in
       usage >&2
       exit 1
     fi
-    validate_session "$session"
-
-    # Cleanup must always stop the browser, even when the lock was lost, so a
-    # failed workflow cannot strand a running engine.
-    owner="$(current_owner)"
-    # The same name held from another workspace is that holder's browser.
-    if [ "$owner" = "$session" ] && elsewhere="$(held_elsewhere)"; then
-      echo "pw-session: '$session' is held from another workspace ($elsewhere); not closing it from $workspace" >&2
-      exit 1
-    fi
-    close_status=0
-    "$playwright_cli" -s="$session" close || close_status=$?
-    if [ "$close_status" -ne 0 ]; then
-      echo "pw-session: warning: closing browser '$session' exited $close_status" >&2
-    fi
-
-    if [ -z "$owner" ]; then
-      echo "pw-session: browser slot was already free; closed '$session' anyway"
-    elif [ "$owner" = "$session" ]; then
-      release "$session"
-    else
-      echo "pw-session: closed '$session'; left the slot held by '$owner' untouched" >&2
-    fi
+    with_slot_guard wait close_session "$session"
     ;;
   status)
     if [ "$#" -ne 1 ]; then
       usage >&2
       exit 1
     fi
-    print_status
+    with_slot_guard wait print_status
     ;;
   release)
     session="${2:-}"
@@ -421,7 +449,7 @@ case "$command" in
       usage >&2
       exit 1
     fi
-    release "$session"
+    with_slot_guard wait release "$session"
     ;;
   *)
     usage >&2
