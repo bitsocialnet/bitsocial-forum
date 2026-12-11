@@ -149,16 +149,12 @@ export const signUp = (
     return created ? {} : { profileError: PROFILE_SETUP_ERROR };
   });
 
-const restoreSession = async (accountId: string, address: string, host: string, authKey: string, previous: ForgeHosting) => {
+const restoreSession = async (accountId: string, address: string, host: string, attemptedKey: string | undefined, previous: ForgeHosting) => {
   const current = currentAccount(accountId, address);
   const hosting = readForgeHosting(current);
-  if (hosting.authKeys?.[host] !== authKey) {
-    if (!hosting.signedIn && !hosting.signedOut) {
-      const { browsingGuest: _browsingGuest, ...rest } = hosting;
-      await setAccount({ ...current, forgeHosting: { ...rest, signedOut: true } });
-    }
-    return;
-  }
+  // A rejected save can already be durable even when the hooks still expose the previous account.
+  const visibleKey = hosting.authKeys?.[host];
+  if (visibleKey !== attemptedKey && visibleKey !== previous.authKeys?.[host]) return;
   const { signedIn: _signedIn, signedOut: _signedOut, browsingGuest: _browsingGuest, ...rest } = hosting;
   const authKeys = { ...hosting.authKeys };
   if (previous.authKeys?.[host]) authKeys[host] = previous.authKeys[host];
@@ -253,30 +249,64 @@ export const logIn = ({ email, password }: { email: string; password: string }):
     void restoreProfile(target.id, target.signer.address, host, session.authKey);
   });
 
-export const logOut = (): Promise<void> =>
-  changeSession(async (release) => {
-    const account = getActiveAccount();
-    if (!account) return;
-    const hosting = readForgeHosting(account);
-    const signedIn = hosting.signedIn;
-    if (!signedIn) return;
-    const authKey = hosting.authKeys?.[signedIn.forgeRpcUrl];
-    await queueAccountWrite(async () => {
-      const guest = findBrowsingGuest(account.id) ?? (await createGuest(true));
-      const switchToGuest = getActiveAccount()?.id === account.id;
-      if (switchToGuest) await setActiveAccount(guest.name);
-      try {
-        const current = currentAccount(account.id, account.signer.address);
-        const { signedIn: _signedIn, ...rest } = readForgeHosting(current);
+export class RecoverableLogoutError extends Error {
+  constructor(readonly retry: () => Promise<void>) {
+    super('Could not finish logging out. Try again.');
+  }
+}
+
+export const logOut = (): Promise<void> => {
+  const account = getActiveAccount();
+  const hosting = readForgeHosting(account);
+  const session = hosting.signedIn;
+  if (!account || !session) return Promise.resolve();
+  const {
+    id,
+    signer: { address },
+  } = account;
+  const host = session.forgeRpcUrl;
+  const authKey = hosting.authKeys?.[host];
+
+  const attempt = (retryGuestId?: string): Promise<void> =>
+    changeSession(async (release) => {
+      const cleared = await queueAccountWrite(async () => {
+        const original = getAccounts()[id];
+        const active = getActiveAccount();
+        const originalHosting = readForgeHosting(original);
+        if (
+          original?.signer?.address !== address ||
+          originalHosting.signedIn?.forgeRpcUrl !== host ||
+          originalHosting.signedIn?.signedInAt !== session.signedInAt ||
+          originalHosting.authKeys?.[host] !== authKey
+        )
+          return false;
+        if (retryGuestId && (active?.id !== retryGuestId || !readForgeHosting(active).browsingGuest)) return false;
+
+        const guest = retryGuestId ? getAccounts()[retryGuestId] : (findBrowsingGuest(id) ?? (await createGuest(true)));
+        const switchToGuest = getActiveAccount()?.id === id;
+        if (switchToGuest) await setActiveAccount(guest.name);
+        const current = currentAccount(id, address);
+        const previous = readForgeHosting(current);
+        const { signedIn: _signedIn, ...rest } = previous;
         const authKeys = { ...rest.authKeys };
-        delete authKeys[signedIn.forgeRpcUrl];
-        await setAccount({ ...current, forgeHosting: { ...rest, authKeys, signedOut: true } });
-      } catch (error) {
-        if (switchToGuest && getActiveAccount()?.id === guest.id) await setActiveAccount(account.name);
-        throw error;
-      }
-      resetForgeProfileProgress(account.id);
+        delete authKeys[host];
+        try {
+          await setAccount({ ...current, forgeHosting: { ...rest, authKeys, signedOut: true } });
+        } catch (error) {
+          try {
+            await restoreSession(id, address, host, undefined, previous);
+            if ((switchToGuest || retryGuestId) && getActiveAccount()?.id === guest.id) await setActiveAccount(current.name);
+          } catch (recoveryError) {
+            if (getActiveAccount()?.id === guest.id) throw new RecoverableLogoutError(() => attempt(guest.id));
+            throw recoveryError;
+          }
+          throw error;
+        }
+        resetForgeProfileProgress(id);
+        return true;
+      });
+      release();
+      if (cleared && authKey) await revoke(host, authKey);
     });
-    release();
-    if (authKey) await revoke(signedIn.forgeRpcUrl, authKey);
-  });
+  return attempt();
+};

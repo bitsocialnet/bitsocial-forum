@@ -9,9 +9,11 @@ import { Button } from '../../components/button';
 import { HOME_BANNER } from '../../lib/banners';
 import { getShortAddress } from '../../lib/community-identifier';
 import { formatFullDate, formatShortAge } from '../../lib/time';
-import { isSignedInAccount, logOut } from '../../stores/forge-account';
+import { isSignedInAccount, logOut, RecoverableLogoutError } from '../../stores/forge-account';
 import { showAccountDialog } from '../../stores/use-account-dialog';
-import { createForgeProfile, getHostedProfile, getProfileHost, useForgeProfileStore } from '../../stores/use-forge-profile-store';
+import { createForgeProfile, getHostedProfile, getProfileHost, readForgeHosting, useForgeProfileStore } from '../../stores/use-forge-profile-store';
+
+type LogoutAttempt = { sessionKey: string; status: 'busy' | 'failed'; retry?: () => Promise<void> };
 
 const panelHeadingClassName = 'font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground';
 
@@ -23,7 +25,7 @@ function getCommentPath(comment: Comment): string | undefined {
 
 export default function Profile() {
   const { t } = useTranslation();
-  const [logoutState, setLogoutState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [logout, setLogout] = useState<LogoutAttempt>();
 
   const account = useAccount();
   const { accountComments } = useAccountComments();
@@ -31,30 +33,41 @@ export default function Profile() {
   const displayName: string | undefined = account?.author?.displayName;
   const profile = getHostedProfile(account);
   const host = getProfileHost(account);
-  const signedIn = isSignedInAccount(account);
+  const session = isSignedInAccount(account) ? readForgeHosting(account).signedIn : undefined;
+  const sessionKey = session && JSON.stringify([account.id, session.forgeRpcUrl, session.credentialId ?? session.signedInAt]);
   const progress = useForgeProfileStore((state) => state.byAccount[account?.id]);
   const comments = [...(accountComments ?? [])].reverse();
   const now = Date.now();
 
-  async function signOut() {
-    setLogoutState('busy');
+  // Switching to a guest is part of logout. Only a newly authenticated session supersedes the attempt.
+  if (sessionKey && logout && logout.sessionKey !== sessionKey) setLogout(undefined);
+
+  async function signOut(target: string, retry?: () => Promise<void>) {
+    const attempt: LogoutAttempt = { sessionKey: target, status: 'busy', retry };
+    setLogout(attempt);
     try {
-      await logOut();
-      setLogoutState('idle');
-    } catch {
-      setLogoutState('failed');
+      await (retry ?? logOut)();
+      setLogout((current) => (current === attempt ? undefined : current));
+    } catch (error) {
+      const retryLogout = error instanceof RecoverableLogoutError ? error.retry : retry;
+      setLogout((current) => (current === attempt ? { ...attempt, status: 'failed', retry: retryLogout } : current));
     }
   }
 
-  const logoutError = logoutState === 'failed' && <span role='alert'>{t('auth.logoutFailed')}</span>;
+  const logoutError = logout?.status === 'failed' && <span role='alert'>{t('auth.logoutFailed')}</span>;
 
-  if (host && !signedIn) {
+  if (host && !sessionKey) {
     return (
       <section className='glass-panel max-w-xl px-6 py-6'>
         <h1 className='font-display text-2xl font-semibold'>{t('auth.guestTitle')}</h1>
         <p className='mt-2 text-sm text-muted-foreground'>{t('auth.guestDescription')}</p>
         {logoutError}
-        <div className='mt-5 flex gap-3'>
+        <div className='mt-5 flex flex-wrap gap-3'>
+          {logout?.retry && (
+            <Button type='button' variant='outline' disabled={logout.status === 'busy'} onClick={() => void signOut(logout.sessionKey, logout.retry)}>
+              {t('auth.retryLogout')}
+            </Button>
+          )}
           <Button onClick={() => showAccountDialog('login')}>{t('auth.login')}</Button>
           <Button variant='outline' onClick={() => showAccountDialog('signup')}>
             {t('auth.signup')}
@@ -78,10 +91,10 @@ export default function Profile() {
           </div>
           <p className='text-sm text-muted-foreground sm:pt-4'>{t('profile.postCount', { count: comments.length })}</p>
         </div>
-        {signedIn && (
+        {session && sessionKey && (
           <div className='flex flex-wrap items-center gap-3 border-t border-border/50 px-6 py-3 text-sm'>
-            <span className='min-w-0 break-all text-muted-foreground'>{account.forgeHosting.signedIn.email}</span>
-            <Button type='button' variant='outline' size='sm' disabled={logoutState === 'busy'} onClick={() => void signOut()}>
+            <span className='min-w-0 break-all text-muted-foreground'>{session.email}</span>
+            <Button type='button' variant='outline' size='sm' disabled={logout?.status === 'busy'} onClick={() => void signOut(sessionKey)}>
               {t('auth.logout')}
             </Button>
             {logoutError}

@@ -346,6 +346,24 @@ describe('logIn', () => {
     expect(state.logOut).toHaveBeenCalledWith(HOST, 'new-key');
   });
 
+  it('restores the durable signed-out record when login persistence writes the new credential and then rejects', async () => {
+    const previous = { signedOut: true, authKeys: { 'wss://other.example': 'other-key' }, profile: profile('restored-address') };
+    state.accounts.previous = makeAccount('previous', { signer: { address: 'restored-address', privateKey: 'restored-key' }, forgeHosting: previous });
+    let durable = previous;
+    vi.mocked(setAccount).mockImplementation(async (account) => {
+      if (account.id === 'previous') {
+        durable = structuredClone(account.forgeHosting);
+        if (account.forgeHosting.signedIn) throw new Error('metadata save failed');
+      }
+      await saveAccount(account);
+    });
+    await expect(logIn(credentials)).rejects.toThrow('metadata save failed');
+    expect(durable).toEqual(previous);
+    expect(state.accounts.previous.forgeHosting).toEqual(previous);
+    expect(state.activeAccountId).toBe('guest');
+    expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'new-key');
+  });
+
   it('restores the previous local session if activation fails and revokes only the new credential', async () => {
     const previousHosting = signedIn('previous-key', { profile: profile('restored-address') });
     state.accounts.previous = makeAccount('previous', { signer: { address: 'restored-address', privateKey: 'restored-key' }, forgeHosting: previousHosting });
@@ -376,6 +394,53 @@ describe('logOut', () => {
     await logOut();
     expect(state.activeAccountId).not.toBe('guest');
     expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'saved-key');
+  });
+
+  it('restores both disk and memory before switching back when clearing logout writes the record and then rejects', async () => {
+    const previous = signedIn('saved-key', { profile: profile('guest-address') });
+    state.accounts.guest.forgeHosting = previous;
+    let durable = previous;
+    vi.mocked(setAccount).mockImplementation(async (account) => {
+      if (account.id === 'guest') {
+        durable = structuredClone(account.forgeHosting);
+        if (account.forgeHosting.signedOut) throw new Error('metadata save failed');
+      }
+      await saveAccount(account);
+    });
+    await expect(logOut()).rejects.toThrow('metadata save failed');
+    expect(durable).toEqual(previous);
+    expect(state.accounts.guest.forgeHosting).toEqual(previous);
+    expect(state.activeAccountId).toBe('guest');
+    expect(state.logOut).not.toHaveBeenCalled();
+  });
+
+  it.each(['retry', 'new session', 'different active account'])('binds a guest-side logout retry to the interrupted session (%s)', async (next) => {
+    state.accounts.guest.forgeHosting = signedIn();
+    vi.mocked(setAccount).mockImplementation(async (account) => {
+      if (account.forgeHosting?.signedOut) throw new Error('clear failed');
+      await saveAccount(account);
+    });
+    vi.mocked(setActiveAccount).mockImplementation(async (name) => {
+      if (name === state.accounts.guest.name) throw new Error('switch back failed');
+      await activateAccount(name);
+    });
+    const error = await logOut().catch((error: unknown) => error);
+    expect(error).toHaveProperty('retry', expect.any(Function));
+    expect(state.activeAccountId).not.toBe('guest');
+    vi.mocked(setAccount).mockImplementation(saveAccount);
+    if (next === 'new session') state.accounts.guest.forgeHosting = signedIn('replacement-key');
+    if (next === 'different active account') {
+      state.accounts.other = makeAccount('other');
+      state.activeAccountId = 'other';
+    }
+    await (error as { retry: () => Promise<void> }).retry();
+    if (next === 'retry') {
+      expect(state.accounts.guest.forgeHosting.signedOut).toBe(true);
+      expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'saved-key');
+    } else {
+      expect(isSignedInAccount(state.accounts.guest)).toBe(true);
+      expect(state.logOut).not.toHaveBeenCalled();
+    }
   });
 
   it('clears its session locally, keeps the old identity and profile, and creates a separate guest even when revocation is offline', async () => {

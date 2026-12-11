@@ -110,6 +110,7 @@
     "noAppKey": "This account can only sign in to the Forge dashboard.",
     "unlockFailed": "Could not unlock the account key on this device.",
     "requestFailed": "Could not finish signing in. Check your connection and try again.",
+    "retryLogout": "Retry logout",
     "logoutFailed": "Could not finish logging out. Try again."
   },
   "profile": {

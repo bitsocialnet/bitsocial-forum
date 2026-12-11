@@ -143,8 +143,9 @@ describe('Profile', () => {
     expect(testState.accounts.two.forgeHosting).toBeUndefined();
   });
 
-  it('keeps a logout failure visible if storage fails after switching the active account', async () => {
+  it.each([true, false])('clears a guest logout failure when the same account logs in again (credential ID present: %s)', async (hasCredentialId) => {
     signInLocally();
+    if (hasCredentialId) testState.accounts.one.forgeHosting.signedIn.credentialId = 'old-session';
     testState.accounts.guest = { id: 'guest', signer: { address: 'separate-key' } };
     let rejectLogout!: (error: Error) => void;
     const logout = vi.spyOn(forgeAccount, 'logOut').mockImplementationOnce(
@@ -162,6 +163,39 @@ describe('Profile', () => {
       await act(async () => rejectLogout(new Error('storage unavailable')));
       expect(container.textContent).toContain('auth.guestTitle');
       expect(container.querySelector('[role="alert"]')?.textContent).toBe('auth.logoutFailed');
+      testState.activeId = 'one';
+      const hosting = testState.accounts.one.forgeHosting;
+      hosting.authKeys[testState.forgeUrl!] = 'fresh-session-key';
+      hosting.signedIn = { ...hosting.signedIn, ...(hasCredentialId ? { credentialId: 'new-session' } : { signedInAt: 2 }) };
+      await render();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      testState.activeId = 'guest';
+      await render();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      logout.mockRestore();
+    }
+  });
+
+  it('retries the original logout from the guest screen when session cleanup and switching back both fail', async () => {
+    signInLocally();
+    testState.accounts.guest = { id: 'guest', signer: { address: 'separate-key' } };
+    const retry = vi.fn(async () => {});
+    const logout = vi.spyOn(forgeAccount, 'logOut').mockImplementationOnce(async () => {
+      testState.activeId = 'guest';
+      throw new forgeAccount.RecoverableLogoutError(retry);
+    });
+    try {
+      await render();
+      const button = [...container.querySelectorAll('button')].find((button) => button.textContent === 'auth.logout')!;
+      await act(async () => button.click());
+      expect(container.textContent).toContain('auth.guestTitle');
+      const retryButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'auth.retryLogout');
+      expect(retryButton).toBeDefined();
+      await act(async () => retryButton!.click());
+      expect(retry).toHaveBeenCalledOnce();
+      expect(logout).toHaveBeenCalledOnce();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
     } finally {
       logout.mockRestore();
     }
