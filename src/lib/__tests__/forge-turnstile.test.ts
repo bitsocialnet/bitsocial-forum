@@ -139,7 +139,7 @@ describe('Forge Turnstile token', () => {
   ])('removes an unusable script after %s and permits another attempt', async (event, message) => {
     const failed = getTurnstileToken('site-key');
     getScript()?.dispatchEvent(new Event(event));
-    await expect(failed).rejects.toThrow(message);
+    await expect(failed).rejects.toMatchObject({ message, code: 'antispam_failed' });
     expect(getScript()).toBeNull();
 
     const retry = getTurnstileToken('site-key');
@@ -156,7 +156,7 @@ describe('Forge Turnstile token', () => {
     vi.useFakeTimers();
     const failed = getTurnstileToken('site-key').catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(await failed).toEqual(new Error('Turnstile script load timed out'));
+    expect(await failed).toMatchObject({ message: 'Turnstile script load timed out', code: 'antispam_failed' });
     expect(getScript()).toBeNull();
 
     const retry = getTurnstileToken('site-key');
@@ -228,7 +228,7 @@ describe('Forge Turnstile token', () => {
     const { api } = installTurnstile();
     const pending = getTurnstileToken('site-key').catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(await pending).toEqual(new Error('Turnstile check timed out'));
+    expect(await pending).toMatchObject({ message: 'Turnstile check timed out', code: 'antispam_failed' });
     expect(api.remove).toHaveBeenCalledWith('widget-1');
     expect(getContainer()).toBeNull();
   });
@@ -243,7 +243,7 @@ describe('Forge Turnstile token', () => {
     expect(getContainer()).not.toBeNull();
     expect(api.remove).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(await pending).toEqual(new Error('Turnstile check timed out'));
+    expect(await pending).toMatchObject({ message: 'Turnstile check timed out', code: 'antispam_failed' });
     expect(getContainer()).toBeNull();
   });
 

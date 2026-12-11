@@ -122,7 +122,7 @@ export function getTurnstileToken(siteKey: string, signal?: AbortSignal): Promis
       removeWidget();
       container.remove();
       if (error) {
-        reject(error);
+        reject(signal?.aborted ? error : Object.assign(new Error(error.message, { cause: error }), { code: 'antispam_failed' }));
       } else {
         resolve(token ?? '');
       }
