@@ -84,6 +84,33 @@ describe('Forge profile transport', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('gives profile creation a full deadline after a slow lookup', async () => {
+    vi.useFakeTimers();
+    const community = hostedCommunity();
+    const pkc = rpcClient(community);
+    pkc.createCommunity
+      .mockReset()
+      .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve({ address: ADDRESS }), 18_000)))
+      .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(community), 18_000)));
+    const result = hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY });
+    await vi.advanceTimersByTimeAsync(36_000);
+    await expect(result).resolves.toMatchObject({ address: ADDRESS });
+    expect(pkc.createCommunity.mock.calls[1][1].abortSignal).not.toBe(pkc.createCommunity.mock.calls[0][1].abortSignal);
+  });
+
+  it.each(['lookup', 'create'])('releases a stalled %s even when the RPC client ignores cancellation', async (step) => {
+    vi.useFakeTimers();
+    const pkc = rpcClient();
+    pkc.createCommunity.mockReset();
+    if (step === 'create') pkc.createCommunity.mockResolvedValueOnce({ address: ADDRESS });
+    pkc.createCommunity.mockReturnValueOnce(new Promise(() => {}));
+    const failed = vi.fn();
+    void hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY }).catch(failed);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(failed).toHaveBeenCalledWith(new Error('The profile host did not answer in time.'));
+    expect(pkc.destroy).toHaveBeenCalledOnce();
+  });
+
   it.each([undefined, '', 'invalid/key'])('requires an existing signed-in credential (%s) without issuing a key', async (authKey) => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

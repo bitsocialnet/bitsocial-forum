@@ -52,18 +52,28 @@ const hostError = (error: unknown, secrets: string[] = []) => {
   return new Error(message);
 };
 
-const withTimeout = async <T>(operation: Promise<T>, timeoutMs = HOST_TIMEOUT_MS): Promise<T> => {
+const withTimeout = async <T>(operation: Promise<T>, timeoutMs = HOST_TIMEOUT_MS, controller?: AbortController): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       operation,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('The profile host did not answer in time.')), timeoutMs);
+        timer = setTimeout(() => {
+          const error = new Error('The profile host did not answer in time.');
+          reject(error);
+          controller?.abort(error);
+        }, timeoutMs);
       }),
     ]);
   } finally {
     clearTimeout(timer);
   }
+};
+
+// pkc-js accepts cancellation for hosted updates, but some list and creation waits ignore it.
+const createForgeCommunity = (pkc: ForgePkc, options: Parameters<ForgePkc['createCommunity']>[0]) => {
+  const controller = new AbortController();
+  return withTimeout(pkc.createCommunity(options, { abortSignal: controller.signal }), HOST_TIMEOUT_MS, controller);
 };
 
 const base64ToBytes = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -188,12 +198,11 @@ export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, display
     const url = normalizeForgeRpcUrl(forgeRpcUrl);
     if (!authKey || !/^[A-Za-z0-9_-]+$/.test(authKey)) throw new Error('Sign in to create your hosted profile.');
     pkc = await connectToForge(url, authKey);
-    const createOptions = { abortSignal: AbortSignal.timeout(HOST_TIMEOUT_MS) };
     // .171 waits for the owner-scoped list here. An unlisted address only creates an inert remote instance.
-    let candidate = await pkc.createCommunity({ address: signer.address }, createOptions);
+    let candidate = await createForgeCommunity(pkc, { address: signer.address });
     let created = false;
     if (!isHosted(candidate)) {
-      candidate = await pkc.createCommunity({ ...profileCreateOptions(signer.address, displayName), anchor: { publicKey: signer.address } }, createOptions);
+      candidate = await createForgeCommunity(pkc, { ...profileCreateOptions(signer.address, displayName), anchor: { publicKey: signer.address } });
       created = true;
     }
     const community = assertProfile(candidate, signer.address);
@@ -240,7 +249,7 @@ export const lookupForgeProfile = async ({
     const url = normalizeForgeRpcUrl(forgeRpcUrl);
     if (!authKey || !/^[A-Za-z0-9_-]+$/.test(authKey)) throw new Error('Sign in to look up your hosted profile.');
     pkc = await connectToForge(url, authKey);
-    const candidate = await pkc.createCommunity({ address }, { abortSignal: AbortSignal.timeout(HOST_TIMEOUT_MS) });
+    const candidate = await createForgeCommunity(pkc, { address });
     if (!isHosted(candidate)) return undefined;
     const community = assertProfile(candidate, address);
     if (!community.started) return undefined;
