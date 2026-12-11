@@ -28,7 +28,13 @@ afterEach(() => vi.unstubAllEnvs());
 it('tells the user to log in when registration succeeded and saving the session failed locally', async () => {
   vi.stubEnv('VITE_FORGE_RPC_URL', 'wss://host.example');
   vi.stubEnv('VITE_FORGE_RPC_TURNSTILE_SITEKEY', '');
-  vi.mocked(signUpOnForge).mockResolvedValue({ authKey: 'new-credential' });
+  let acceptRegistration!: (session: { authKey: string }) => void;
+  vi.mocked(signUpOnForge).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        acceptRegistration = resolve;
+      }),
+  );
   vi.mocked(setAccount).mockRejectedValue(new Error('private storage detail'));
   vi.mocked(logOutOnForge).mockResolvedValue();
   HTMLDialogElement.prototype.showModal = function () {
@@ -57,6 +63,15 @@ it('tells the user to log in when registration succeeded and saving the session 
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(signUpOnForge).toHaveBeenCalledOnce();
+    const dialog = container.querySelector('dialog')!;
+    await act(async () => {
+      dialog.close();
+      dialog.dispatchEvent(new Event('close'));
+    });
+    expect(dialog.open).toBe(true);
+    await act(async () => {
+      acceptRegistration({ authKey: 'new-credential' });
+    });
     expect(logOutOnForge).toHaveBeenCalledWith('wss://host.example', 'new-credential');
     expect(container.querySelector('[role=alert]')?.textContent).toMatch(/account was created.*log in/i);
     expect(container.textContent).not.toContain('private storage detail');

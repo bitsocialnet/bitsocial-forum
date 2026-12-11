@@ -102,13 +102,18 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
     <dialog
       ref={dialogRef}
       data-forge-account-dialog
+      closedby={locked ? 'none' : 'closerequest'}
       aria-labelledby='account-dialog-title'
       className='sheet-glass m-auto max-h-[90dvh] w-[min(26rem,calc(100%-2rem))] overscroll-contain rounded-3xl border border-border bg-background p-6 text-foreground backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/55'
       onCancel={(event) => {
         if (!cancelPreparation()) event.preventDefault();
       }}
-      onClose={() => {
-        if (!dialogRef.current?.open) showAccountDialog(null);
+      onClose={(event) => {
+        const dialog = event.currentTarget;
+        if (dialog.open || !dialog.isConnected) return;
+        // Older browsers can force a close after repeated Escape presses.
+        if (locked) dialog.showModal();
+        else showAccountDialog(null);
       }}
     >
       <div className='flex items-start justify-between gap-3'>
