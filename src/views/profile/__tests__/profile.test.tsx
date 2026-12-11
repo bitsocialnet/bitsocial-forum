@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@bitsocial/bitsocial-react-hooks';
 import { hostProfileOnForge } from '../../../lib/forge-profile';
+import * as forgeAccount from '../../../stores/forge-account';
 import { useAccountDialog } from '../../../stores/use-account-dialog';
 import { createForgeProfile, useForgeProfileStore } from '../../../stores/use-forge-profile-store';
 import Profile from '../profile';
@@ -140,6 +141,30 @@ describe('Profile', () => {
     expect(host).toHaveBeenCalledTimes(2);
     expect(testState.accounts.one).toMatchObject({ name: 'edited during request', forgeHosting: { profile } });
     expect(testState.accounts.two.forgeHosting).toBeUndefined();
+  });
+
+  it('keeps a logout failure visible if storage fails after switching the active account', async () => {
+    signInLocally();
+    testState.accounts.guest = { id: 'guest', signer: { address: 'separate-key' } };
+    let rejectLogout!: (error: Error) => void;
+    const logout = vi.spyOn(forgeAccount, 'logOut').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectLogout = reject;
+        }),
+    );
+    try {
+      await render();
+      const button = [...container.querySelectorAll('button')].find((button) => button.textContent === 'auth.logout')!;
+      await act(async () => button.click());
+      testState.activeId = 'guest';
+      await render();
+      await act(async () => rejectLogout(new Error('storage unavailable')));
+      expect(container.textContent).toContain('auth.guestTitle');
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe('auth.logoutFailed');
+    } finally {
+      logout.mockRestore();
+    }
   });
 
   it('respects an account configured with its own RPC node', async () => {

@@ -21,33 +21,10 @@ function getCommentPath(comment: Comment): string | undefined {
   return `/c/${comment.communityAddress}/t/${comment.postCid ?? comment.cid}`;
 }
 
-function AccountSession({ email }: { email: string }) {
+export default function Profile() {
   const { t } = useTranslation();
   const [logoutState, setLogoutState] = useState<'idle' | 'busy' | 'failed'>('idle');
 
-  async function signOut() {
-    setLogoutState('busy');
-    try {
-      await logOut();
-      setLogoutState('idle');
-    } catch {
-      setLogoutState('failed');
-    }
-  }
-
-  return (
-    <div className='flex flex-wrap items-center gap-3 border-t border-border/50 px-6 py-3 text-sm'>
-      <span className='min-w-0 break-all text-muted-foreground'>{email}</span>
-      <Button type='button' variant='outline' size='sm' disabled={logoutState === 'busy'} onClick={() => void signOut()}>
-        {t('auth.logout')}
-      </Button>
-      {logoutState === 'failed' && <span role='alert'>{t('auth.logoutFailed')}</span>}
-    </div>
-  );
-}
-
-export default function Profile() {
-  const { t } = useTranslation();
   const account = useAccount();
   const { accountComments } = useAccountComments();
   const address: string | undefined = account?.author?.address;
@@ -59,11 +36,24 @@ export default function Profile() {
   const comments = [...(accountComments ?? [])].reverse();
   const now = Date.now();
 
+  async function signOut() {
+    setLogoutState('busy');
+    try {
+      await logOut();
+      setLogoutState('idle');
+    } catch {
+      setLogoutState('failed');
+    }
+  }
+
+  const logoutError = logoutState === 'failed' && <span role='alert'>{t('auth.logoutFailed')}</span>;
+
   if (host && !signedIn) {
     return (
       <section className='glass-panel max-w-xl px-6 py-6'>
         <h1 className='font-display text-2xl font-semibold'>{t('auth.guestTitle')}</h1>
         <p className='mt-2 text-sm text-muted-foreground'>{t('auth.guestDescription')}</p>
+        {logoutError}
         <div className='mt-5 flex gap-3'>
           <Button onClick={() => showAccountDialog('login')}>{t('auth.login')}</Button>
           <Button variant='outline' onClick={() => showAccountDialog('signup')}>
@@ -88,7 +78,15 @@ export default function Profile() {
           </div>
           <p className='text-sm text-muted-foreground sm:pt-4'>{t('profile.postCount', { count: comments.length })}</p>
         </div>
-        {signedIn && <AccountSession email={account.forgeHosting.signedIn.email} />}
+        {signedIn && (
+          <div className='flex flex-wrap items-center gap-3 border-t border-border/50 px-6 py-3 text-sm'>
+            <span className='min-w-0 break-all text-muted-foreground'>{account.forgeHosting.signedIn.email}</span>
+            <Button type='button' variant='outline' size='sm' disabled={logoutState === 'busy'} onClick={() => void signOut()}>
+              {t('auth.logout')}
+            </Button>
+            {logoutError}
+          </div>
+        )}
       </section>
 
       <section className='glass-panel px-6 py-5' aria-labelledby='profile-node'>

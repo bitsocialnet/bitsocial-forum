@@ -241,18 +241,20 @@ export const logOut = (): Promise<void> =>
     const signedIn = hosting.signedIn;
     if (!signedIn) return;
     const authKey = hosting.authKeys?.[signedIn.forgeRpcUrl];
-    const { signedIn: _signedIn, ...rest } = hosting;
-    const authKeys = { ...hosting.authKeys };
-    delete authKeys[signedIn.forgeRpcUrl];
-    await setAccount({ ...account, forgeHosting: { ...rest, authKeys, signedOut: true } });
-    resetForgeProfileProgress(account.id);
+    const guest = findBrowsingGuest(account.id) ?? (await createGuest(true));
+    const switchToGuest = getActiveAccount()?.id === account.id;
+    if (switchToGuest) await setActiveAccount(guest.name);
     try {
-      if (getActiveAccount()?.id === account.id) {
-        const guest = findBrowsingGuest(account.id) ?? (await createGuest(true));
-        if (getActiveAccount()?.id === account.id) await setActiveAccount(guest.name);
-      }
-    } finally {
-      release();
-      if (authKey) await revoke(signedIn.forgeRpcUrl, authKey);
+      const current = currentAccount(account.id, account.signer.address);
+      const { signedIn: _signedIn, ...rest } = readForgeHosting(current);
+      const authKeys = { ...rest.authKeys };
+      delete authKeys[signedIn.forgeRpcUrl];
+      await setAccount({ ...current, forgeHosting: { ...rest, authKeys, signedOut: true } });
+    } catch (error) {
+      if (switchToGuest && getActiveAccount()?.id === guest.id) await setActiveAccount(account.name);
+      throw error;
     }
+    resetForgeProfileProgress(account.id);
+    release();
+    if (authKey) await revoke(signedIn.forgeRpcUrl, authKey);
   });

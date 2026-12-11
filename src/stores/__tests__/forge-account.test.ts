@@ -359,6 +359,25 @@ describe('logIn', () => {
 });
 
 describe('logOut', () => {
+  it.each(['create guest', 'save guest', 'activate guest', 'clear session'])('keeps the registered account signed in when local logout fails at %s', async (step) => {
+    state.accounts.guest.forgeHosting = signedIn();
+    const error = new Error('storage unavailable');
+    if (step === 'create guest') vi.mocked(createAccount).mockRejectedValueOnce(error);
+    if (step === 'activate guest') vi.mocked(setActiveAccount).mockRejectedValueOnce(error);
+    vi.mocked(setAccount).mockImplementation(async (account) => {
+      if ((step === 'save guest' && account.forgeHosting?.browsingGuest) || (step === 'clear session' && account.forgeHosting?.signedOut)) throw error;
+      await saveAccount(account);
+    });
+    await expect(logOut()).rejects.toBe(error);
+    expect(state.activeAccountId).toBe('guest');
+    expect(isSignedInAccount(state.accounts.guest)).toBe(true);
+    expect(state.logOut).not.toHaveBeenCalled();
+    vi.mocked(setAccount).mockImplementation(saveAccount);
+    await logOut();
+    expect(state.activeAccountId).not.toBe('guest');
+    expect(state.logOut).toHaveBeenCalledExactlyOnceWith(HOST, 'saved-key');
+  });
+
   it('clears its session locally, keeps the old identity and profile, and creates a separate guest even when revocation is offline', async () => {
     const existingProfile = profile('guest-address');
     state.accounts.guest.history = ['old-post'];
