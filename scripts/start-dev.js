@@ -32,7 +32,7 @@ if (command === portlessBin) {
     console.log(`Starting Portless dev server at ${publicUrl}`);
   }
 } else {
-  const port = await resolvePort(fallbackRequestedPort);
+  const port = await resolvePort(fallbackRequestedPort, fallbackHost);
   const fallbackUrl = `http://${fallbackUrlHost}:${port}`;
 
   args = ['--host', fallbackHost, '--port', String(port), '--strictPort'];
@@ -49,6 +49,9 @@ if (command === portlessBin) {
 }
 
 const child = spawn(command, args, {
+  // Portless must receive the launcher's translated SIGTERM on a terminal hangup
+  // so it can remove its route and stop Vite in Vite's separate process group.
+  detached: command === portlessBin,
   stdio: 'inherit',
   env: command === portlessBin ? portlessEnv : process.env,
 });
