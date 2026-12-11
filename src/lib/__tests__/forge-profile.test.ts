@@ -117,6 +117,28 @@ describe('Forge profile transport', () => {
     expect(community.start).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a published anchor retryable across sessions when starting the new profile failed', async () => {
+    const community = hostedCommunity();
+    community.publishAnchorRecord.mockImplementationOnce(async () => {
+      community.anchorRecordSequence = '0';
+      return {};
+    });
+    community.start.mockRejectedValueOnce(new Error('start unavailable'));
+    rpcClient(community);
+    await expect(hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY })).rejects.toThrow('start unavailable');
+
+    const newSession = { forgeRpcUrl: HOST, authKey: 'next_session' };
+    rpcClient(community, true);
+    await expect(lookupForgeProfile({ ...newSession, address: ADDRESS })).resolves.toBeUndefined();
+    expect(community.start).toHaveBeenCalledTimes(1);
+
+    rpcClient(community, true);
+    await expect(hostProfileOnForge({ ...newSession, signer })).resolves.toMatchObject({ address: ADDRESS });
+    expect(community.start).toHaveBeenCalledTimes(2);
+    expect(community.publishAnchorRecord).toHaveBeenCalledOnce();
+    expect(createAnchorMock).toHaveBeenCalledOnce();
+  });
+
   it('recognizes an existing remote anchor even when the RPC snapshot omits its sequence', async () => {
     const community = hostedCommunity();
     const pkc = rpcClient(community, true);
@@ -210,6 +232,7 @@ describe('Forge host URL safety', () => {
 describe('read-only Forge profile lookup', () => {
   it('restores only a remotely owned profile and its title', async () => {
     const community = hostedCommunity();
+    community.started = true;
     community.anchorRecordSequence = '0';
     const pkc = rpcClient(community, true);
     await expect(lookupForgeProfile({ forgeRpcUrl: HOST, authKey: AUTH_KEY, address: ADDRESS })).resolves.toEqual({
@@ -236,6 +259,7 @@ describe('read-only Forge profile lookup', () => {
 
   it('does not promote an unanchored pending claim into a hosted profile', async () => {
     const community = hostedCommunity();
+    community.started = true;
     community.prepareAnchorPublish.mockRejectedValueOnce({ code: -32004, data: { reason: 'No anchor record has been published for this community; sign sequence 0' } });
     rpcClient(community, true);
     await expect(lookupForgeProfile({ forgeRpcUrl: HOST, authKey: AUTH_KEY, address: ADDRESS })).resolves.toBeUndefined();

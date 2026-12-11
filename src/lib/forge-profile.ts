@@ -232,6 +232,7 @@ export const lookupForgeProfile = async ({
     const candidate = await pkc.createCommunity({ address }, { abortSignal: AbortSignal.timeout(HOST_TIMEOUT_MS) });
     if (!isHosted(candidate)) return undefined;
     const community = assertProfile(candidate, address);
+    if (!community.started) return undefined;
     if (community.anchorRecordSequence === undefined) {
       try {
         const prepared = await withTimeout(community.prepareAnchorPublish(), ANCHOR_TIMEOUT_MS);

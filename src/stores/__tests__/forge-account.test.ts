@@ -250,9 +250,22 @@ describe('logIn', () => {
     expect(isSignedInAccount(account)).toBe(true);
     expect(getHostedProfile(account)).toBeUndefined();
     expect(state.hostProfile).not.toHaveBeenCalled();
-    expect(useForgeProfileStore.getState().byAccount[account.id]).toBe('failed');
+    expect(useForgeProfileStore.getState().byAccount[account.id]).toBe(result === 'offline' ? 'failed' : undefined);
     await expect(createForgeProfile(account.id)).resolves.toBe(true);
     expect(getHostedProfile(state.accounts[account.id])).toEqual(profile('restored-address'));
+  });
+
+  it('makes a previously cached profile retryable if the host confirms it is no longer running', async () => {
+    await signUp(registration);
+    await logOut();
+    state.createSigner.mockResolvedValueOnce(state.accounts.guest.signer);
+    state.logIn.mockResolvedValueOnce({ authKey: 'next-session', privateKey: 'guest-key' });
+    await logIn(credentials);
+    expect(getHostedProfile(state.accounts.guest)).toBeUndefined();
+    expect(useForgeProfileStore.getState().byAccount.guest).toBeUndefined();
+    expect(state.hostProfile).toHaveBeenCalledOnce();
+    await expect(createForgeProfile('guest')).resolves.toBe(true);
+    expect(state.hostProfile).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a cached profile if read-only remote lookup is temporarily unavailable', async () => {

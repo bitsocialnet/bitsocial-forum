@@ -171,19 +171,25 @@ const restoreSession = async (accountId: string, address: string, host: string, 
 const restoreProfile = async (accountId: string, address: string, host: string, authKey: string) => {
   const matchesSession = (account: Account | undefined) =>
     account?.signer?.address === address && readForgeHosting(account).signedIn?.forgeRpcUrl === host && readForgeHosting(account).authKeys?.[host] === authKey;
+  const cachedAtLogin = getHostedProfile(getAccounts()[accountId]);
   try {
     const found = await lookupForgeProfile({ forgeRpcUrl: host, authKey, address });
     const current = getAccounts()[accountId];
     if (!matchesSession(current)) return;
-    if (found) {
-      const title = found.title?.trim();
-      await setAccount({
-        ...current,
-        ...(title && !current.author?.displayName ? { author: { ...current.author, displayName: title } } : {}),
-        forgeHosting: { ...readForgeHosting(current), profile: getHostedProfile(current) ?? found.profile },
-      });
+    if (!found) {
+      // A retry can finish while lookup is in flight. Only invalidate the profile cached before lookup.
+      if (cachedAtLogin && getHostedProfile(current) === cachedAtLogin) {
+        const { profile: _profile, ...hosting } = readForgeHosting(current);
+        await setAccount({ ...current, forgeHosting: hosting });
+      }
+      return;
     }
-    setForgeProfileProgress(accountId, found || getHostedProfile(current) ? undefined : 'failed');
+    const title = found.title?.trim();
+    await setAccount({
+      ...current,
+      ...(title && !current.author?.displayName ? { author: { ...current.author, displayName: title } } : {}),
+      forgeHosting: { ...readForgeHosting(current), profile: getHostedProfile(current) ?? found.profile },
+    });
   } catch {
     const current = getAccounts()[accountId];
     if (matchesSession(current)) setForgeProfileProgress(accountId, getHostedProfile(current) ? undefined : 'failed');
