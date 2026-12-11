@@ -4,7 +4,7 @@
   "private": true,
   "description": "Bitsocial Forum: a serverless, adminless forum client on the Bitsocial protocol, with sections that communities compete for.",
   "license": "GPL-3.0-or-later",
-  "author": "Bitsocial Forge",
+  "author": "Bitsocial contributors",
   "type": "module",
   "packageManager": "yarn@4.17.1+sha512.ccbfabf7d7b6b32075088be9386fb9a2e00bb6887ef07fa56effabc890a56d53da1ccc4128d62db245fcbd3961b236d75335bdf7d5320ed6eafb7588b7ad4697",
   "scripts": {
@@ -28,7 +28,8 @@
   },
   "devDependencies": {
     "@babel/core": "7.29.7",
-    "@bitsocial/bitsocial-react-hooks": "0.1.58",
+    "@bitsocial/bitsocial-react-hooks": "0.5.0",
+    "@pkcprotocol/pkc-js": "0.0.171",
     "@playwright/cli": "0.1.22",
     "@radix-ui/react-slot": "1.2.4",
     "@rolldown/plugin-babel": "0.2.4",
@@ -57,6 +58,7 @@
     "knip": "6.42.1",
     "lint-staged": "17.6.0",
     "lucide-react": "0.563.0",
+    "modern-web-guidance": "1.0.0",
     "oxc-parser": "0.152.0",
     "oxfmt": "0.74.0",
     "oxlint": "1.89.0",
@@ -79,6 +81,9 @@
     "vite": "8.3.5",
     "vitest": "5.0.5",
     "zustand": "5.0.16"
+  },
+  "resolutions": {
+    "@pkcprotocol/pkc-js": "0.0.171"
   },
   "lint-staged": {
     "src/**/*.{js,ts,tsx}": [

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Route, Routes, useLocation } from 'react-router-dom';
+import AccountDialog from './components/account-dialog';
 import Sidebar from './components/sidebar';
 import SiteFooter from './components/site-footer';
 import SiteHeader from './components/site-header';
@@ -32,6 +33,7 @@ export default function App() {
   return (
     <div className='flex min-h-screen flex-col'>
       <SiteHeader isSidebarOpen={isSidebarOpen} onToggleSidebar={() => setIsSidebarOpen((isOpen) => !isOpen)} />
+      <AccountDialog />
       <div className='mx-auto flex w-full max-w-screen-xl flex-1'>
         {isSidebarOpen ? (
           <button type='button' aria-label={t('header.closeSidebar')} onClick={closeSidebar} className='fixed inset-0 top-16 z-20 bg-black/40 lg:hidden' />
@@ -56,9 +58,11 @@ export default function App() {
               <Route path='/inbox' element={<Inbox />} />
               <Route path='/profile' element={<Profile />} />
               <Route path='/search' element={<Search />} />
-              <Route path='/s/:sectionCode/:sort?' element={<Section />} />
               <Route path='/c/:communityAddress/t/:commentCid' element={<Topic />} />
               <Route path='/c/:communityAddress/:sort?' element={<Community />} />
+              {/* Sections have no prefix, like 5chan's boards. Static routes above outrank this one, so a
+                  section code must never equal their first segment (checked in lib/__tests__/sections.test.ts). */}
+              <Route path='/:sectionCode/:sort?' element={<Section />} />
               <Route path='*' element={<NotFound />} />
             </Routes>
           </main>

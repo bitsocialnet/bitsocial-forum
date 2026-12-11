@@ -4,7 +4,7 @@ This records what the forum is built on and why. Change it when a decision chang
 
 ## Sections are directories, not one community
 
-**Decision.** Each forum section is a [directory](https://docs.bitsocial.net/directories): a code such as `bso` or `pkc` that communities compete for. `/s/:code` opens the highest-ranked candidate community. The forum is never a single community such as `forum.bitsocial.bso`.
+**Decision.** Each forum section is a [directory](https://docs.bitsocial.net/directories): a code such as `bso` or `pkc` that communities compete for. `/:code` opens the highest-ranked candidate community. The forum is never a single community such as `forum.bitsocial.bso`.
 
 **Why.**
 
@@ -51,16 +51,16 @@ Repositories and thread types are flairs inside a section, not sections of their
 
 Every user should have a profile at a clean address such as `/u/someguy.bso`. In pkc-js a profile is an [author community](https://github.com/pkcprotocol/pkc-js/blob/master/docs/protocol/author-communities.md): an ordinary community addressed by the author's own key, where only the owner posts, fed by crossposts of the owner's comments. Seedit's client work for this is [bitsocialnet/seedit#852](https://github.com/bitsocialnet/seedit/issues/852).
 
-- **Users do not run a node.** Forge RPC plans to host each profile with Forge acting as the minter, while the user's app keeps the identity key. Leaving Forge means exporting the profile and pointing it at another node (for example `bitsocial-cli` on a Raspberry Pi); the address does not change. See `forge-rpc-server/docs/AUTHOR_PROFILES_AND_PSEUDONYMITY.md`. As of 2026-10-29 that design is not implemented.
-- **Create a profile on a user's first post,** not at account creation, so one-time visitors do not each cost a hosted community.
-- **Before Forge:** the desktop app's built-in node can host its user's profile, so profiles can ship there first. The web app can show user pages the way Seedit does, by following an author's `previousCommentCid` chain from a known comment (`/u/:address/c/:cid`).
+- **Bitsocial accounts.** Forum and Seedit use the same Forge email and password protocol. Sign-up associates the local signing key with the account. The browser derives separate authentication and encryption keys from the password and sends Forge an encrypted backup of the signing key. Login restores the signing key locally. Each login gets its own revocable credential.
+- **Forge-hosted profiles.** Sign-up provisions an author community at the account's address. The app signs the anchor record locally and Forge operates the minter. If provisioning fails, the signed-in user can retry from the profile page. Browsing alone needs no hosted community.
+- **Portability.** The planned desktop and export flows will let a user host the same address on their own node. Public author pages and crossposted history are tracked in the roadmap.
 
 The repository stays private until profiles work through Forge RPC.
 
 ## Routing and deployment
 
 - Hash routing, as in Seedit and 5chan, so one static build works at `forum.bitsocial.net`, on IPFS gateways and from `file://`. Vite builds with a relative base.
-- Routes: `/` categories, `/s/:code/:sort?` section, `/c/:address/:sort?` community, `/c/:address/t/:cid` topic, `/profile` the active account, `/about/sections` how sections work, `/search?q=` search. `:sort` is `new` or `top`; Latest has no segment.
+- Routes: `/` categories, `/:code/:sort?` section, `/c/:address/:sort?` community, `/c/:address/t/:cid` topic, `/profile` the active account, `/about/sections` how sections work, `/search?q=` search. `:sort` is `new` or `top`; Latest has no segment. Sections have no prefix, like 5chan's boards, so a section code can never equal the first segment of another route (`about`, `c`, `inbox`, `profile`, `search`), and a new top-level route has to avoid every published code; a test enforces both.
 
 ## Search
 

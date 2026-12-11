@@ -11,17 +11,7 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bitsocial-forum-workflow-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const relative of [
-    '.agents',
-    '.codex/config.toml',
-    '.codex/hooks.json',
-    '.codex/hooks',
-    '.cursor/hooks.json',
-    '.cursor/hooks',
-    '.claude/settings.json',
-    '.claude/hooks',
-    'CLAUDE.md',
-  ]) {
+  for (const relative of ['.agents', '.codex/config.toml', '.codex/hooks.json', '.codex/hooks', '.claude/settings.json', '.claude/hooks', 'CLAUDE.md']) {
     const target = path.join(root, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.cpSync(path.join(repository, relative), target, { recursive: true });
@@ -44,15 +34,14 @@ test('shared sources generate valid, deterministic harness outputs', (t) => {
   const codexBrowserCheck = before.get('.codex/agents/browser-check.toml');
   assert.match(codexBrowserCheck, /name = ['"]browser-check['"]/);
   assert.doesNotMatch(codexBrowserCheck, /(?:^|\n)model\s*=/);
-  for (const harness of ['claude', 'cursor']) {
-    assert.equal(readFrontmatter(before.get(`.${harness}/agents/browser-check.md`)).metadata.model, undefined);
-  }
+  assert.equal(readFrontmatter(before.get(`.claude/agents/browser-check.md`)).metadata.model, undefined);
+  assert.equal(fs.existsSync(path.join(root, '.cursor')), false);
 });
 
 test('validation detects a missing agent and obsolete compatibility files', (t) => {
   const root = fixture(t);
   fs.unlinkSync(path.join(root, '.codex/agents/reviewer.toml'));
-  fs.writeFileSync(path.join(root, '.cursor/agents/obsolete.md'), 'old role');
+  fs.writeFileSync(path.join(root, '.claude/agents/obsolete.md'), 'old role');
   const errors = validateWorkflow(root).errors;
   assert.ok(errors.some((error) => error.includes('reviewer.toml')));
   assert.ok(errors.some((error) => error.includes('Obsolete generated file')));
@@ -87,6 +76,15 @@ test('duplicate legacy skill roots fail validation', (t) => {
   assert.ok(validateWorkflow(root).errors.some((error) => error.includes('Duplicate skill root')));
 });
 
+test('shared skills reject links to the retired Cursor skill root', (t) => {
+  const root = fixture(t);
+  const reference = '\n[Commit skill](../../../.cursor/skills/commit/SKILL.md)\n';
+  const relative = 'skills/commit/SKILL.md';
+  fs.appendFileSync(path.join(root, '.agents', relative), reference);
+  fs.appendFileSync(path.join(root, '.claude', relative), reference);
+  assert.deepEqual(validateWorkflow(root).errors, [`Skill must reference canonical source paths: ${path.join('.agents', relative)}`]);
+});
+
 test('logical paths use forward slashes and skill assets retain their bytes', (t) => {
   const root = fixture(t);
   const relative = '.agents/skills/commit/assets/example.bin';
@@ -101,11 +99,11 @@ test('logical paths use forward slashes and skill assets retain their bytes', (t
 
 test('edit hooks and wrappers reject appended lifecycle commands', (t) => {
   const root = fixture(t);
-  for (const harness of ['.codex', '.claude', '.cursor']) {
+  for (const harness of ['.codex', '.claude']) {
     const configPath = path.join(root, harness, harness === '.claude' ? 'settings.json' : 'hooks.json');
     const original = fs.readFileSync(configPath, 'utf8');
     const config = JSON.parse(original);
-    const handler = harness === '.cursor' ? config.hooks.afterFileEdit[0] : config.hooks.PostToolUse[0].hooks[0];
+    const handler = config.hooks.PostToolUse[0].hooks[0];
     handler.command += '; git fetch --prune';
     fs.writeFileSync(configPath, JSON.stringify(config));
     assert.ok(validateWorkflow(root).errors.some((error) => error.includes('only its formatter wrapper')));
@@ -122,7 +120,7 @@ test('role sources reject model settings and invalid sandbox values', (t) => {
   const root = fixture(t);
   const file = path.join(root, '.agents/roles/browser-check.md');
   const original = fs.readFileSync(file, 'utf8');
-  for (const key of ['model', 'model_reasoning_effort', 'claude-model', 'cursor-model']) {
+  for (const key of ['model', 'model_reasoning_effort', 'claude-model']) {
     fs.writeFileSync(file, original.replace('name: browser-check', `name: browser-check\n${key}: inherit`));
     assert.throws(() => generatedFiles(root), /Unsupported role field/);
   }

@@ -1,0 +1,143 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
+import { signUpOnForge, logOutOnForge } from '../../lib/forge-account';
+import { hostProfileOnForge, type ForgeProfile } from '../../lib/forge-profile';
+import { showAccountDialog } from '../../stores/use-account-dialog';
+import { useForgeProfileStore } from '../../stores/use-forge-profile-store';
+import AccountDialog from '../account-dialog';
+import en from '../../../public/translations/en/default.json';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const accounts = vi.hoisted(() => ({ activeAccountId: 'one', accounts: {} as Record<string, Account> }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => en.auth[key.replace('auth.', '') as keyof typeof en.auth] }),
+}));
+vi.mock('@bitsocial/bitsocial-react-hooks', () => ({ setAccount: vi.fn() }));
+vi.mock('@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js', () => ({
+  default: { getState: () => accounts },
+}));
+vi.mock('../../lib/forge-account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/forge-account')>()),
+  signUpOnForge: vi.fn(),
+  logOutOnForge: vi.fn(),
+}));
+vi.mock('../../lib/forge-profile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/forge-profile')>()),
+  hostProfileOnForge: vi.fn(),
+}));
+
+function DialogFixture() {
+  const { pathname } = useLocation();
+  return (
+    <>
+      <output>{pathname}</output>
+      <Link to='/other'>Other page</Link>
+      <AccountDialog />
+    </>
+  );
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  vi.stubEnv('VITE_FORGE_RPC_URL', 'wss://host.example');
+  vi.stubEnv('VITE_FORGE_RPC_TURNSTILE_SITEKEY', '');
+  accounts.activeAccountId = 'one';
+  accounts.accounts = { one: { id: 'one', signer: { address: 'owner', privateKey: 'device-key' } } };
+  useForgeProfileStore.setState({ byAccount: {} });
+  vi.mocked(setAccount).mockImplementation(async (account) => {
+    accounts.accounts[account.id] = account;
+  });
+  vi.mocked(logOutOnForge).mockResolvedValue();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  showAccountDialog('signup');
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <DialogFixture />
+      </MemoryRouter>,
+    ),
+  );
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  showAccountDialog(null);
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  vi.unstubAllEnvs();
+});
+
+async function submitSignup() {
+  const form = container.querySelector('form')!;
+  form.querySelector<HTMLInputElement>('[name=email]')!.value = 'reader@example.test';
+  form.querySelector<HTMLInputElement>('[name=password]')!.value = 'password-fixture';
+  form.querySelector<HTMLInputElement>('[name=displayName]')!.value = 'Reader';
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+}
+
+it('tells the user to log in when registration succeeded and saving the session failed locally', async () => {
+  const registration = Promise.withResolvers<{ authKey: string }>();
+  vi.mocked(signUpOnForge).mockReturnValueOnce(registration.promise);
+  vi.mocked(setAccount).mockRejectedValue(new Error('private storage detail'));
+  await submitSignup();
+  expect(signUpOnForge).toHaveBeenCalledOnce();
+  const dialog = container.querySelector('dialog')!;
+  await act(async () => {
+    dialog.close();
+    dialog.dispatchEvent(new Event('close'));
+  });
+  expect(dialog.open).toBe(true);
+  await act(async () => registration.resolve({ authKey: 'new-credential' }));
+  expect(logOutOnForge).toHaveBeenCalledWith('wss://host.example', 'new-credential');
+  expect(container.querySelector('[role=alert]')?.textContent).toMatch(/account was created.*log in/i);
+  expect(container.textContent).not.toContain('private storage detail');
+});
+
+it.each([true, false])('closes after registration while hosting is pending (registered account selected: %s)', async (selected) => {
+  vi.mocked(signUpOnForge).mockImplementationOnce(async () => {
+    if (!selected) {
+      accounts.accounts.other = { id: 'other', signer: { address: 'other', privateKey: 'other-key' } };
+      accounts.activeAccountId = 'other';
+    }
+    return { authKey: 'new-credential' };
+  });
+  const hosting = Promise.withResolvers<ForgeProfile>();
+  vi.mocked(hostProfileOnForge).mockReturnValueOnce(hosting.promise);
+  try {
+    await submitSignup();
+    expect(hostProfileOnForge).toHaveBeenCalledOnce();
+    expect(useForgeProfileStore.getState().byAccount.one).toBe('creating');
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(container.querySelector('output')?.textContent).toBe(selected ? '/profile' : '/');
+
+    // The hosting response must not close a later dialog or replace the user's new route.
+    await act(async () => {
+      container.querySelector('a')!.click();
+      showAccountDialog('login');
+    });
+    await act(async () => hosting.reject(new Error('profile temporarily unavailable')));
+    expect(useForgeProfileStore.getState().byAccount.one).toBe('failed');
+    expect(container.querySelector('output')?.textContent).toBe('/other');
+    expect(container.querySelector('h2')?.textContent).toBe(en.auth.loginTitle);
+  } finally {
+    await act(async () => hosting.reject(new Error('test cleanup')));
+  }
+});
