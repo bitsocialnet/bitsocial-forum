@@ -10,7 +10,7 @@ Use judgment for routine implementation choices and continue authorized work. As
 
 Bitsocial Forum is a static, serverless, adminless forum client built on the Bitsocial protocol, the third Bitsocial client after Seedit and 5chan, to be served at `forum.bitsocial.net`. Topic content comes from peers, not the app origin. Sections are directory codes that communities compete for; the client never assumes one community owns the forum. Preserve hash routing and static deployment unless the user requests an architectural change. Product decisions and their reasons live in [docs/architecture.md](docs/architecture.md); progress lives in [docs/roadmap.md](docs/roadmap.md).
 
-The repository is private during prerelease. Do not change its visibility, publish packages, or deploy without an explicit request.
+The repository is public. Do not change its visibility, publish packages, or deploy without an explicit request.
 
 Code, tests, manifests, source docs, and runtime evidence establish behavior. This file, skills, playbooks, and task logs are orientation and policy; verify their technical claims against source before editing. Check the installed dependency version before assuming a nearby repository supplies its code.
 
