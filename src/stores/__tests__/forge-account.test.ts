@@ -112,7 +112,8 @@ describe('signUp', () => {
     vi.stubEnv('VITE_FORGE_RPC_TURNSTILE_SITEKEY', ' site-key ');
     state.turnstile.mockResolvedValue('proof');
 
-    await expect(signUp(registration)).resolves.toEqual({});
+    await expect(signUp(registration)).resolves.toEqual({ isActiveAccount: true });
+    await vi.waitFor(() => expect(getHostedProfile(state.accounts.guest)).toBeDefined());
 
     expect(state.turnstile).toHaveBeenCalledWith('site-key', undefined);
     expect(state.signUp).toHaveBeenCalledWith({
@@ -138,7 +139,7 @@ describe('signUp', () => {
   it('preserves a legacy profile while enrolling its existing local identity', async () => {
     const existing = profile('guest-address');
     state.accounts.guest.forgeHosting = { authKeys: { [HOST]: 'old-key' }, profile: existing };
-    await expect(signUp(registration)).resolves.toEqual({});
+    await expect(signUp(registration)).resolves.toEqual({ isActiveAccount: true });
     expect(state.accounts.guest.forgeHosting.profile).toBe(existing);
     expect(state.hostProfile).not.toHaveBeenCalled();
     expect(createAccount).not.toHaveBeenCalled();
@@ -146,11 +147,9 @@ describe('signUp', () => {
 
   it('stays signed in after profile setup fails and retries with the same credential', async () => {
     state.hostProfile.mockRejectedValueOnce(new Error(`${HOST}/new-key`));
-    const result = await signUp(registration);
-    expect(result.profileError).toBeTruthy();
-    expect(result.profileError).not.toContain('new-key');
+    await signUp(registration);
     expect(isSignedInAccount(state.accounts.guest)).toBe(true);
-    expect(useForgeProfileStore.getState().byAccount.guest).toBe('failed');
+    await vi.waitFor(() => expect(useForgeProfileStore.getState().byAccount.guest).toBe('failed'));
     expect(getHostedProfile(state.accounts.guest)).toBeUndefined();
 
     await expect(createForgeProfile('guest')).resolves.toBe(true);
@@ -196,7 +195,7 @@ describe('signUp', () => {
     const created = state.accounts[state.activeAccountId];
     expect(created.signer).toEqual(signers[2]);
     expect(created.author.wallets.eth.address).toBe('wallet-for-fresh-key-3');
-    expect(getHostedProfile(created)?.address).toBe(signers[2].address);
+    await vi.waitFor(() => expect(getHostedProfile(state.accounts[created.id])?.address).toBe(signers[2].address));
   });
 
   it('detects host changes during signer preparation before registering or creating a local account', async () => {
@@ -228,7 +227,7 @@ describe('signUp', () => {
       state.activeAccountId = 'other';
       return { authKey: 'new-key' };
     });
-    await signUp(registration);
+    await expect(signUp(registration)).resolves.toEqual({ isActiveAccount: false });
     expect(state.activeAccountId).toBe('other');
     expect(isSignedInAccount(state.accounts.guest)).toBe(true);
     expect(state.accounts.other.forgeHosting).toBeUndefined();
@@ -242,13 +241,13 @@ describe('signUp', () => {
       else state.accounts.guest.pkcOptions = { pkcRpcClientsOptions: ['ws://localhost:9138'] };
       return { authKey: 'new-key' };
     });
-    await signUp(registration);
+    await expect(signUp(registration)).resolves.toEqual({ isActiveAccount: false });
     expect(state.activeAccountId).toBe(selection === 'account' ? 'other' : 'guest');
     expect(state.accounts.guest.forgeHosting).toEqual({ signedOut: true });
     expect(state.accounts.other.forgeHosting).toBeUndefined();
     const registered = Object.values(state.accounts).find((account) => account.signer?.address === 'restored-address');
     expect(isSignedInAccount(registered)).toBe(true);
-    expect(getHostedProfile(registered)?.address).toBe('restored-address');
+    await vi.waitFor(() => expect(getHostedProfile(state.accounts[registered!.id])?.address).toBe('restored-address'));
   });
 
   it('preserves a safe server authentication error and the local identity on failed signup', async () => {
@@ -328,6 +327,7 @@ describe('logIn', () => {
 
   it('makes a previously cached profile retryable if the host confirms it is no longer running', async () => {
     await signUp(registration);
+    await vi.waitFor(() => expect(getHostedProfile(state.accounts.guest)).toBeDefined());
     await logOut();
     state.createSigner.mockResolvedValueOnce(state.accounts.guest.signer);
     state.logIn.mockResolvedValueOnce({ authKey: 'next-session', privateKey: 'guest-key' });

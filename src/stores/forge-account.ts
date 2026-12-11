@@ -23,7 +23,6 @@ export { isSignedInAccount } from './use-forge-profile-store';
 const getAccounts = (): Record<string, Account> => accountsStore.getState().accounts ?? {};
 const getActiveAccount = (): Account | undefined => getAccounts()[accountsStore.getState().activeAccountId ?? ''];
 const accountChanged = () => new Error('The active account changed. Please try again.');
-const PROFILE_SETUP_ERROR = 'The profile could not be set up. Please retry from your profile.';
 
 // Authentication mutates a single local session at a time, including when two views call an action.
 let changingSession = false;
@@ -108,13 +107,11 @@ const revoke = async (host: string, authKey: string) => {
   await logOutOnForge(host, authKey).catch(() => {});
 };
 
-export type SignUpResult = { profileError?: string };
-
 export const signUp = (
   { email, password, displayName }: { email: string; password: string; displayName: string },
   preparation?: { signal: AbortSignal; onRegistering: () => void },
-): Promise<SignUpResult> =>
-  changeSession(async (release) => {
+): Promise<{ isActiveAccount: boolean }> =>
+  changeSession(async () => {
     const { account: active, host } = requireAccount();
     if (isSignedInAccount(active)) throw new Error('This account is already signed in.');
     const siteKey = import.meta.env.VITE_FORGE_RPC_TURNSTILE_SITEKEY?.trim();
@@ -154,9 +151,9 @@ export const signUp = (
       await revoke(host, session.authKey);
       throw new RegistrationSaveError('The account was registered but could not be saved on this device. Log in to recover it.');
     }
-    release();
-    const created = await createForgeProfile(accountId);
-    return created ? {} : { profileError: PROFILE_SETUP_ERROR };
+    void createForgeProfile(accountId);
+    const selected = getActiveAccount();
+    return { isActiveAccount: selected?.id === accountId && isSignedInAccount(selected) };
   });
 
 const restoreSession = async (accountId: string, address: string, host: string, attemptedKey: string | undefined, previous: ForgeHosting) => {

@@ -62,7 +62,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
     setSubmission({ status: check ? 'checking' : 'pending' });
     try {
       if (check) {
-        const result = await signUp(
+        const { isActiveAccount } = await signUp(
           { email, password, displayName },
           {
             signal: check.signal,
@@ -72,7 +72,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
             },
           },
         );
-        if (result.profileError) navigate('/profile');
+        if (isActiveAccount) navigate('/profile');
       } else {
         await logIn({ email, password });
       }
