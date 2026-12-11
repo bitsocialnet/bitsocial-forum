@@ -33,6 +33,26 @@ describe('formatSearchQuery and getSearchPath', () => {
     expect(parseSearchQuery('tag:"Feature request" section:" bso "')).toEqual({ text: '', tags: ['Feature request'], section: 'bso' });
   });
 
+  it('reads saved links whose old formatter left a trailing backslash before the closing quote', () => {
+    const legacy = String.raw`tag:"foo bar\"`;
+    expect(parseSearchQuery(legacy)).toEqual({ text: '', tags: ['foo bar\\'] });
+    expect(parseSearchQuery(`${legacy} section:bso tag:"Feature request" crash`)).toEqual({
+      text: 'crash',
+      tags: ['foo bar\\', 'Feature request'],
+      section: 'bso',
+    });
+    expect(parseSearchQuery(`${legacy} community:"dev forum" tag:Bug`)).toEqual({
+      text: '',
+      tags: ['foo bar\\', 'Bug'],
+      community: 'dev forum',
+    });
+  });
+
+  it('prefers a complete escaped value when a quote inside a flair looks like an old token boundary', () => {
+    const query = { text: 'after', tags: ['foo bar" tag:Bug', 'ends with \\', 'next tag'] };
+    expect(parseSearchQuery(formatSearchQuery(query))).toEqual(query);
+  });
+
   it('builds the search page URL', () => {
     expect(getSearchPath({ section: 'bso', tags: ['Chain'] })).toBe('/search?q=section%3Abso+tag%3AChain');
     expect(getSearchPath('  ')).toBe('/search');
