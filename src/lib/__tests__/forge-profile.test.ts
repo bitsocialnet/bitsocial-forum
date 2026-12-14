@@ -318,3 +318,10 @@ it('uses the live sequence for explicit minter rotation and fails closed on an u
   await expect(hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY, rotate: true })).rejects.toThrow('unknown sequence');
   expect(community.publishAnchorRecord).toHaveBeenCalledOnce();
 });
+
+it('stops an obsolete node move before publishing its anchor', async () => {
+  const community = hostedCommunity();
+  rpcClient(community);
+  await expect(hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY, rotate: true, isCurrent: () => false })).rejects.toThrow();
+  expect(community.publishAnchorRecord).not.toHaveBeenCalled();
+});

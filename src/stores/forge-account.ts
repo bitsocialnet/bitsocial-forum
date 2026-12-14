@@ -34,7 +34,12 @@ import {
 
 class RegistrationSaveError extends Error {}
 export class AccountKeyMismatch extends Error {
-  constructor(readonly earlierAccountId: string) {
+  constructor(
+    readonly earlierAccountId: string,
+    readonly replacementAddress: string,
+    readonly host: string,
+    readonly email: string,
+  ) {
     super('This login restores a different account key.');
   }
 }
@@ -69,6 +74,7 @@ export const activeIdentity = () => {
 // Compare the canonical host during verification even if a user typed mixed case or a URL.
 const matchesHost = (host: string, input: string) => {
   try {
+    if (input.toLowerCase() === host) return true;
     return new URL(input.includes('://') ? input : 'https://' + input).host === host;
   } catch {
     return false;
@@ -190,13 +196,15 @@ export const signUp = (
     const retry = pending?.kind === 'signup' && pending.email === normalized && matchesHost(pending.service.host, target);
     if (code && !retry) throw accountChanged();
     const service = retry ? pending.service : await discoverAccountService(hostName?.trim() || getForgeRpcUrl() || '');
+    preparation?.signal.throwIfAborted();
     const siteKey = service.antispam?.type === 'turnstile' ? service.antispam.sitekey : undefined;
     const turnstileToken = !code && siteKey ? await getTurnstileToken(siteKey, preparation?.signal) : undefined;
     preparation?.signal.throwIfAborted();
     if (getActiveAccount()?.id !== active.id) throw accountChanged();
     preparation?.onRegistering();
     const previousHosting = readForgeHosting(currentAccount(active.id, active.signer.address));
-    const needsNewIdentity = !retry && Boolean(previousHosting.signedOut || previousHosting.signedIn || previousHosting.pending);
+    const correctingEmail = previousHosting.pending?.kind === 'signup' && previousHosting.pending.service.host === service.host;
+    const needsNewIdentity = !retry && Boolean(previousHosting.signedOut || previousHosting.signedIn || (previousHosting.pending && !correctingEmail));
     const signer: ForgeProfileSigner = needsNewIdentity ? await createFreshSigner(active) : active.signer;
     if (getActiveAccount()?.id !== active.id || getProfileHost(currentAccount(active.id, active.signer.address)) !== initialHost) throw accountChanged();
     let session: ForgeSignIn;
@@ -294,8 +302,11 @@ const replaceBinding = async (earlier: Account, host: string, email: string, act
 
 /** Login only reads the remote profile; an absent or unfinished profile remains explicitly retryable. */
 const restoreProfile = async (accountId: string, address: string, host: string, authKey: string) => {
+  const session = readForgeHosting(getAccounts()[accountId]).signedIn;
   const matchesSession = (account: Account | undefined) =>
     account?.signer?.address === address &&
+    readForgeHosting(account).signedIn?.signedInAt === session?.signedInAt &&
+    readForgeHosting(account).signedIn?.credentialId === session?.credentialId &&
     isSignedInAccount(account) &&
     getProfileConnection(account)?.forgeRpcUrl === host &&
     getProfileConnection(account)?.authKey === authKey;
@@ -317,7 +328,10 @@ const restoreProfile = async (accountId: string, address: string, host: string, 
       await setAccount({
         ...current,
         ...(title && !current.author?.displayName ? { author: { ...current.author, displayName: title } } : {}),
-        forgeHosting: { ...readForgeHosting(current), profile: getHostedProfile(current) ?? found.profile },
+        forgeHosting: {
+          ...readForgeHosting(current),
+          profile: cachedAtLogin?.forgeRpcUrl !== host && getHostedProfile(current) === cachedAtLogin ? found.profile : (getHostedProfile(current) ?? found.profile),
+        },
       });
     });
   } catch {
@@ -328,7 +342,7 @@ const restoreProfile = async (accountId: string, address: string, host: string, 
   }
 };
 
-export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }: LoginDetails & { acceptedKeyChange?: string }): Promise<void> =>
+export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }: LoginDetails & { acceptedKeyChange?: AccountKeyMismatch }): Promise<void> =>
   changeSession(async () => {
     const active = requireAccount();
     const service = await discoverAccountService(hostName?.trim() || getForgeRpcUrl() || '');
@@ -343,7 +357,17 @@ export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }:
         if (getActiveAccount()?.id !== active.id) throw accountChanged();
         const normalized = normalizeEmail(email);
         const earlier = findBinding(service, normalized);
-        if (earlier && earlier.signer.address !== signer.address && earlier.id !== acceptedKeyChange) throw new AccountKeyMismatch(earlier.id);
+        if (earlier && earlier.signer.address !== signer.address) {
+          if (
+            !acceptedKeyChange ||
+            acceptedKeyChange.earlierAccountId !== earlier.id ||
+            acceptedKeyChange.replacementAddress !== signer.address ||
+            acceptedKeyChange.host !== service.host ||
+            acceptedKeyChange.email !== normalized
+          ) {
+            throw new AccountKeyMismatch(earlier.id, signer.address, service.host, normalized);
+          }
+        }
         const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer));
         const activate = async () => {
           if (getActiveAccount()?.id !== active.id) throw accountChanged();
@@ -403,7 +427,20 @@ export const changeCredentials = ({ email, password, hostName, code, mfaCode }: 
     try {
       await queueAccountWrite(async () => {
         const current = currentAccount(account.id, account.signer.address);
-        await setAccount({ ...current, forgeHosting: withSession(readForgeHosting(current), service, email, session) });
+        const previous = readForgeHosting(current);
+        try {
+          await setAccount({ ...current, forgeHosting: withSession(previous, service, email, session) });
+        } catch (error) {
+          // The remote change revoked the old credential. A rejected local write may already
+          // have persisted the replacement, which we're about to revoke as well.
+          const host = tokenSlot(service);
+          const repair = withSession(previous, service, email, session);
+          delete repair.signedIn;
+          delete repair.pending;
+          if (repair.authKeys) delete repair.authKeys[host];
+          await setAccount({ ...current, forgeHosting: { ...repair, signedOut: true } });
+          throw error;
+        }
       });
     } catch {
       await revoke(service, session.authKey);
@@ -414,14 +451,21 @@ export const changeCredentials = ({ email, password, hostName, code, mfaCode }: 
     if (connection) void restoreProfile(account.id, account.signer.address, connection.forgeRpcUrl, connection.authKey);
   });
 
+// Deletion can succeed before local guest activation. Retrying that session only finishes cleanup.
+const deletedSessions = new Set<string>();
+
 export const removeAccount = (mfaCode?: string) =>
   changeSession(async (release) => {
     const account = requireAccount();
     const { signedIn } = readForgeHosting(account);
     if (!signedIn) throw accountChanged();
-    await deleteForgeAccount(signedIn.service, account.signer.privateKey, mfaCode);
+    const sessionKey = getForgeSessionKey(account.id, signedIn);
+    if (!deletedSessions.has(sessionKey)) {
+      await deleteForgeAccount(signedIn.service, account.signer.privateKey, mfaCode);
+      deletedSessions.add(sessionKey);
+    }
     release();
-    await endSession(account, true);
+    await endSession(account);
   });
 
 export const getForgeSessionKey = (accountId: string, session: ForgeSignedIn) =>
@@ -465,10 +509,12 @@ function keepGuestLogoutRetry(guestId: string, sessionKey: string, matches: () =
 
 export const logOut = (): Promise<void> => endSession(getActiveAccount());
 
-const endSession = (account: Account | undefined, deleted = false): Promise<void> => {
+const endSession = (account: Account | undefined): Promise<void> => {
   const hosting = readForgeHosting(account);
   const session = hosting.signedIn;
   if (!account || !session) return Promise.resolve();
+  const sessionKey = getForgeSessionKey(account.id, session);
+  const deleted = deletedSessions.has(sessionKey);
   const {
     id,
     signer: { address },
@@ -532,6 +578,7 @@ const endSession = (account: Account | undefined, deleted = false): Promise<void
         return true;
       });
       release();
+      if (cleared) deletedSessions.delete(sessionKey);
       if (cleared && authKey && !deleted) await revoke(session.service, authKey);
     });
   return attempt();

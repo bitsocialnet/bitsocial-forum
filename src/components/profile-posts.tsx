@@ -38,7 +38,7 @@ function ProfileEntry({ entry }: { entry: Comment }) {
   return (
     <li className='break-words py-3 text-sm'>
       {live && community ? (
-        <Link className='font-medium hover:text-blue-glow' to={`/c/${encodeURIComponent(community)}/t/${crosspost.cid}`}>
+        <Link className='font-medium hover:text-blue-glow' to={`/c/${encodeURIComponent(community)}/t/${encodeURIComponent(original.postCid || crosspost.cid)}`}>
           {title}
         </Link>
       ) : (
@@ -61,7 +61,7 @@ function ProfileEntry({ entry }: { entry: Comment }) {
 /** Feed shared across clients. A profile node never supplies local drafts or pending posts. */
 export default function ProfilePosts({ address }: { address: string }) {
   const { t } = useTranslation();
-  const { feed, hasMore, loadMore, error } = useFeed({ communities: [{ publicKey: address }], sortType: 'new', postsPerPage: 25 });
+  const { feed, hasMore, loadMore, error, state } = useFeed({ communities: [{ publicKey: address }], sortType: 'new', postsPerPage: 25 });
   const seen = new Set<string>();
   const entries = feed
     .filter((entry: Comment) => {
@@ -84,7 +84,8 @@ export default function ProfilePosts({ address }: { address: string }) {
             ) : (
               <li key={entry.cid} className='break-words py-3 text-sm'>
                 {entry.title && <p className='font-medium'>{entry.title}</p>}
-                <p className='whitespace-pre-wrap'>{entry.content}</p>
+                {entry.link && <p>{entry.link}</p>}
+                {entry.content && <p className='whitespace-pre-wrap'>{entry.content}</p>}
                 {typeof entry.timestamp === 'number' && <time className='text-xs text-muted-foreground'>{formatFullDate(entry.timestamp)}</time>}
               </li>
             ),
@@ -92,7 +93,7 @@ export default function ProfilePosts({ address }: { address: string }) {
         </ul>
       ) : (
         <p className='mt-3 text-sm text-muted-foreground'>
-          {t(error ? 'profile.historyFailed' : hasMore && feed.length === 0 ? 'topics.loading' : 'profile.noSharedPosts')}
+          {t(error || state === 'failed' ? 'profile.historyFailed' : hasMore && feed.length === 0 ? 'topics.loading' : 'profile.noSharedPosts')}
         </p>
       )}
       {hasMore && feed.length > 0 && (

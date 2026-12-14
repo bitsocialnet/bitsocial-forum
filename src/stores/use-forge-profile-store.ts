@@ -25,7 +25,15 @@ const creationAttempts = new Map<string, symbol>();
 // Credentials and profile metadata travel with the Bitsocial account; only progress is transient.
 export const useForgeProfileStore = create<{ byAccount: Record<string, CreationState | undefined> }>(() => ({ byAccount: {} }));
 
-export const readForgeHosting = (account?: Account): ForgeHosting => account?.forgeHosting ?? {};
+export const readForgeHosting = (account?: Account): ForgeHosting => {
+  const hosting: ForgeHosting = account?.forgeHosting ?? {};
+  if (!hosting.signedIn || hosting.signedIn.service) return hosting;
+  // Preview sessions have no BSIP-26 service binding. Preserve the signer, require a fresh login.
+  const { signedIn, ...rest } = hosting;
+  const authKeys = { ...rest.authKeys };
+  delete authKeys[signedIn.forgeRpcUrl];
+  return { ...rest, authKeys, signedOut: true };
+};
 
 export const getHostedProfile = (account?: Account): ForgeProfile | undefined => {
   const profile = readForgeHosting(account).profile;
@@ -113,7 +121,7 @@ export async function createForgeProfile(accountId: string, rotate = false): Pro
       displayName: account.author?.displayName?.trim() || undefined,
       authKey,
       ...(readForgeHosting(account).ownNode ? { feedOnly: true } : {}),
-      ...(rotate ? { rotate } : {}),
+      ...(rotate ? { rotate, isCurrent: () => ownsProgress() && stillSignedIn(accountsStore.getState().accounts[accountId]) } : {}),
     });
     return await queueAccountWrite(async () => {
       const current = accountsStore.getState().accounts[accountId];

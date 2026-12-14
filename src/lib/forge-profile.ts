@@ -12,6 +12,7 @@ type HostProfileOptions = {
   authKey: string;
   displayName?: string;
   rotate?: boolean;
+  isCurrent?: () => boolean;
   feedOnly?: boolean;
 };
 
@@ -167,7 +168,7 @@ const connectToForge = async (forgeRpcUrl: string, authKey: string) => {
 };
 
 /** Creates or resumes the signer-addressed profile without changing the account's browsing client. */
-export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, displayName, rotate, feedOnly }: HostProfileOptions): Promise<ForgeProfile> => {
+export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, displayName, rotate, feedOnly, isCurrent }: HostProfileOptions): Promise<ForgeProfile> => {
   let pkc: ForgePkc | undefined;
   const secrets = [signer.privateKey, authKey ?? ''];
   try {
@@ -201,6 +202,7 @@ export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, display
     }
     if (sequence !== undefined) {
       const record = await createAnchorIpnsRecord({ anchorSigner: signer, minterIpnsName: community.signer.address, sequence });
+      if (isCurrent && !isCurrent()) throw new Error('The selected profile node changed.');
       await withTimeout(community.publishAnchorRecord(record), ANCHOR_TIMEOUT_MS);
     }
     if (!community.started) await withTimeout(community.start(), ANCHOR_TIMEOUT_MS);

@@ -52,15 +52,15 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
   const [submission, setSubmission] = useState<{ status: 'checking' | 'pending' } | { status: 'failed'; message: string }>();
   const [initialIdentity] = useState(activeIdentity);
   const [mfaAttempt, setMfaAttempt] = useState(0);
-  const [verifying, setVerifying] = useState(false);
-  const [mismatch, setMismatch] = useState<string>();
+  const { signedIn, pending } = getActiveHosting();
+  const [verifying, setVerifying] = useState(() => pending?.kind === mode);
+  const [mismatch, setMismatch] = useState<AccountKeyMismatch>();
   const locked = submission?.status === 'pending';
   const busy = locked || submission?.status === 'checking';
   const isSignup = mode === 'signup';
   const isLogin = mode === 'login';
   const credentials = mode === 'credentials';
-  const { signedIn, pending } = getActiveHosting();
-  const preset = credentials ? signedIn?.service.host : undefined;
+  const preset = credentials ? signedIn?.service?.host : undefined;
   const [host, setHost] = useState(() => preset || (pending?.kind === mode ? pending.service.host : defaultServiceHost()));
   const [editingService, setEditingService] = useState(!host);
 
@@ -135,7 +135,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       if (caught instanceof AccountKeyMismatch) {
         setSubmission(undefined);
         setMfaAttempt(0);
-        setMismatch(caught.earlierAccountId);
+        setMismatch(caught);
       } else if (error === 'email_unverified' && (isSignup || credentials)) {
         setSubmission(undefined);
         setMfaAttempt(0);
@@ -145,7 +145,11 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
         setMfaAttempt((attempt) => attempt + 1);
         setSubmission(error === 'invalid_mfa' ? { status: 'failed', message: 'auth.invalidMfa' } : undefined);
         requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLInputElement>('#account-mfa')?.focus());
-      } else setSubmission({ status: 'failed', message: errorKeys[error] ?? 'auth.requestFailed' });
+      } else
+        setSubmission({
+          status: 'failed',
+          message: credentials && error === 'registered_not_saved' ? 'auth.changedNotSaved' : (errorKeys[error] ?? 'auth.requestFailed'),
+        });
       return;
     }
     showAccountDialog(null);
@@ -206,7 +210,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
         ) : mode === 'delete' ? (
           <>
             <p className='break-all'>
-              {signedIn?.email} · {signedIn?.service.host}
+              {signedIn?.email} · {signedIn?.service?.host}
             </p>
             <p>{t('auth.deleteNote')}</p>
             <label>
@@ -305,7 +309,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
             {mismatch && (
               <>
                 <p role='alert'>{t('auth.keyMismatch')}</p>
-                <ExportKey accountId={mismatch} />
+                <ExportKey accountId={mismatch.earlierAccountId} />
               </>
             )}
           </>

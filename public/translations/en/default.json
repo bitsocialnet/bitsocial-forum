@@ -104,6 +104,7 @@
     "close": "Close",
     "nameRequired": "Enter a display name.",
     "invalidLogin": "The email or password is incorrect.",
+    "changedNotSaved": "Your login changed, but this device could not save it. Log in again with your new credentials.",
     "registeredNotSaved": "Your account was created. Log in with your email and password to recover it on this device.",
     "emailTaken": "An account already uses this email. Log in to continue.",
     "keyHasAccount": "This identity already has an account. Log in with its email.",

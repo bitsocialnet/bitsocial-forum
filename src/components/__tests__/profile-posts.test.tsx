@@ -9,12 +9,13 @@ const address = '12D3KooWCm8hzun1TM8VqVowUqkE8CYsYAE6LzMCoXRsq8ZaYUEu';
 const publicKey = 'K78ZChw9hQ839Qj5DcmWUP/OSd+oFi/XIQHEjCmv8Zo';
 const state = vi.hoisted(() => ({
   feed: [] as unknown[],
+  status: 'succeeded',
   origins: new Map<string, object>(),
   loadMore: vi.fn(),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@bitsocial/bitsocial-react-hooks', () => ({
-  useFeed: () => ({ feed: state.feed, hasMore: true, loadMore: state.loadMore }),
+  useFeed: () => ({ feed: state.feed, state: state.status, hasMore: true, loadMore: state.loadMore }),
   useCrosspost: ({ crosspost }: { crosspost: { cid: string } }) => state.origins.get(crosspost.cid) ?? {},
 }));
 
@@ -29,6 +30,7 @@ let root: Root;
 beforeEach(() => {
   container = document.createElement('div');
   root = createRoot(container);
+  state.status = 'succeeded';
   state.origins.clear();
   state.loadMore.mockClear();
 });
@@ -75,6 +77,21 @@ describe('public profile history', () => {
     expect(entries[2]).toContain('saved removedprofile.removed');
     expect(entries[3]).toContain('saved unconfirmedprofile.unconfirmed');
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/c/origin.bso/t/live']);
+  });
+
+  it('opens confirmed replies through the topic and includes direct links', async () => {
+    state.feed = [copy('reply', 1), { cid: 'link', timestamp: 2, link: 'https://example.org/', signature: { type: 'ed25519', publicKey } }];
+    state.origins.set('reply', { isCommunityVerified: true, postCid: 'topic', communityAddress: 'origin.bso', raw: { commentUpdate: { cid: 'reply' } } });
+    await render();
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/c/origin.bso/t/topic');
+    expect(container.textContent).toContain('https://example.org/');
+  });
+
+  it('reports a failed feed even without a thrown error', async () => {
+    state.feed = [];
+    state.status = 'failed';
+    await render();
+    expect(container.textContent).toContain('profile.historyFailed');
   });
 
   it('shows the owner’s direct profile post and excludes a post from another key', async () => {
