@@ -4,9 +4,41 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/button';
 import { ExportKey } from '../../components/export-key';
 import { showAccountDialog } from '../../stores/use-account-dialog';
-import { readForgeHosting, setOwnNode } from '../../stores/use-forge-profile-store';
+import { accountSettingsUrl, refreshAccountSettings, type AccountService } from '../../lib/bsip26';
+import { isSignedInAccount, readForgeHosting, setOwnNode } from '../../stores/use-forge-profile-store';
 
 const field = 'mt-1 block w-full rounded-xl border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-blue-glow';
+
+function ServiceSettings({ service, className }: { service: AccountService; className?: string }) {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<'loading' | 'failed'>();
+  const [refreshed, setRefreshed] = useState<string>();
+  const href = accountSettingsUrl(service) ?? refreshed;
+  async function discover() {
+    setStatus('loading');
+    try {
+      const url = await refreshAccountSettings(service);
+      if (url) setRefreshed(url);
+      else setStatus('failed');
+    } catch {
+      setStatus('failed');
+    }
+  }
+  if (href)
+    return (
+      <a href={href} className={className} rel='noopener noreferrer' target='_blank'>
+        {t('auth.accountSecurity')} ↗
+      </a>
+    );
+  return (
+    <>
+      <button type='button' className={className} disabled={status === 'loading'} onClick={discover}>
+        {t('auth.accountSecurity')}
+      </button>
+      {status === 'failed' && <span role='alert'>{t('auth.requestFailed')}</span>}
+    </>
+  );
+}
 
 export function AccountTools({ account }: { account: Account }) {
   const { t } = useTranslation();
@@ -32,6 +64,13 @@ export function AccountTools({ account }: { account: Account }) {
       <h2 className='font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground'>{t('auth.identity')}</h2>
       <ExportKey accountId={account.id} />
       <div className='flex flex-wrap gap-2'>
+        {signedIn && isSignedInAccount(account) && (
+          <ServiceSettings
+            key={JSON.stringify([signedIn.service.host, signedIn.service.api, signedIn.service.settings])}
+            service={signedIn.service}
+            className='self-center text-sm font-semibold underline'
+          />
+        )}
         {signedIn || localIdentity ? (
           <Button type='button' size='sm' variant='outline' onClick={() => showAccountDialog('credentials')}>
             {t(signedIn ? 'auth.changeLogin' : 'auth.restoreLogin')}

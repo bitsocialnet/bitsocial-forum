@@ -7,6 +7,7 @@ const INTERACTIVE_TOKEN_TIMEOUT_MS = 120_000;
 
 interface TurnstileRenderOptions {
   sitekey: string;
+  action: 'signup';
   appearance: 'always' | 'execute' | 'interaction-only';
   retry: 'auto' | 'never';
   'refresh-expired': 'auto' | 'manual' | 'never';
@@ -139,6 +140,7 @@ export function getTurnstileToken(siteKey: string, signal?: AbortSignal): Promis
         parent.appendChild(container);
         widgetId = api.render(container, {
           sitekey: siteKey,
+          action: 'signup',
           appearance: 'interaction-only',
           // Let the caller show the error and offer a fresh attempt.
           retry: 'never',

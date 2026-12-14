@@ -38,7 +38,7 @@ export class AccountKeyMismatch extends Error {
     super('This login restores a different account key.');
   }
 }
-type LoginDetails = { email: string; password: string; hostName?: string };
+type LoginDetails = { email: string; password: string; hostName?: string; mfaCode?: string };
 type Verification = { code?: string };
 export const defaultServiceHost = () => {
   const url = getForgeRpcUrl();
@@ -202,7 +202,7 @@ export const signUp = (
     let session: ForgeSignIn;
     try {
       session = code
-        ? await verifyForgeAccount({ service, email, password, code })
+        ? await verifyForgeAccount({ service, email, password, code, accountPrivateKey: signer.privateKey })
         : await signUpOnForge({ service, email, password, accountPrivateKey: signer.privateKey, turnstileToken });
     } catch (error) {
       // Keep the exact signer until verification. Never persist a password or an auth secret.
@@ -308,12 +308,12 @@ const restoreProfile = async (accountId: string, address: string, host: string, 
   }
 };
 
-export const logIn = ({ email, password, hostName, acceptedKeyChange }: LoginDetails & { acceptedKeyChange?: string }): Promise<void> =>
+export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }: LoginDetails & { acceptedKeyChange?: string }): Promise<void> =>
   changeSession(async () => {
     const active = requireAccount();
     const service = await discoverAccountService(hostName?.trim() || getForgeRpcUrl() || '');
     if (!active.pkc?.createSigner) throw new Error('The account is not ready. Please reload and try again.');
-    const session = await logInOnForge({ service, email, password });
+    const session = await logInOnForge({ service, email, password, ...(mfaCode && { mfaCode }) });
     let target: Account;
     try {
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
@@ -353,7 +353,7 @@ export const importBareKey = (backup: string) =>
     });
   });
 
-export const changeCredentials = ({ email, password, hostName, code }: LoginDetails & Verification) =>
+export const changeCredentials = ({ email, password, hostName, code, mfaCode }: LoginDetails & Verification) =>
   changeSession(async () => {
     const account = requireAccount();
     const { signedIn, localIdentity, pending } = readForgeHosting(account);
@@ -368,8 +368,8 @@ export const changeCredentials = ({ email, password, hostName, code }: LoginDeta
     let session: ForgeSignIn;
     try {
       session = code
-        ? await verifyForgeAccount({ service, email, password, code })
-        : await changeForgeCredentials({ service, email, password, accountPrivateKey: account.signer.privateKey });
+        ? await verifyForgeAccount({ service, email, password, code, accountPrivateKey: account.signer.privateKey })
+        : await changeForgeCredentials({ service, email, password, accountPrivateKey: account.signer.privateKey, ...(mfaCode && { mfaCode }) });
     } catch (error) {
       if (getForgeRequestErrorCode(error) === 'email_unverified') {
         await queueAccountWrite(() => savePending(currentAccount(account.id, account.signer.address), { service, email: normalized, kind: 'credentials' }));
@@ -390,12 +390,12 @@ export const changeCredentials = ({ email, password, hostName, code }: LoginDeta
     if (connection) void restoreProfile(account.id, account.signer.address, connection.forgeRpcUrl, connection.authKey);
   });
 
-export const removeAccount = () =>
+export const removeAccount = (mfaCode?: string) =>
   changeSession(async (release) => {
     const account = requireAccount();
     const { signedIn } = readForgeHosting(account);
     if (!signedIn) throw accountChanged();
-    await deleteForgeAccount(signedIn.service, account.signer.privateKey);
+    await deleteForgeAccount(signedIn.service, account.signer.privateKey, mfaCode);
     release();
     await endSession(account, true);
   });

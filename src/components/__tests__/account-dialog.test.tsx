@@ -3,7 +3,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
-import { verifyForgeAccount, signUpOnForge, logOutOnForge, discoverAccountService } from '../../lib/forge-account';
+import {
+  logInOnForge,
+  changeForgeCredentials,
+  deleteForgeAccount,
+  verifyForgeAccount,
+  signUpOnForge,
+  logOutOnForge,
+  discoverAccountService,
+} from '../../lib/forge-account';
 import { hostProfileOnForge, type ForgeProfile } from '../../lib/forge-profile';
 import { showAccountDialog } from '../../stores/use-account-dialog';
 import { useForgeProfileStore } from '../../stores/use-forge-profile-store';
@@ -22,6 +30,9 @@ vi.mock('@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js
 }));
 vi.mock('../../lib/forge-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/forge-account')>()),
+  logInOnForge: vi.fn(),
+  changeForgeCredentials: vi.fn(),
+  deleteForgeAccount: vi.fn(),
   signUpOnForge: vi.fn(),
   discoverAccountService: vi.fn(),
   verifyForgeAccount: vi.fn(),
@@ -157,4 +168,38 @@ it('uses a pending code and the original credentials to finish sign-up', async (
   });
   expect(verifyForgeAccount).toHaveBeenCalledWith(expect.objectContaining({ code: 'abcdef12', email: 'reader@example.test', password: 'password-fixture' }));
   expect(container.querySelector('dialog')).toBeNull();
+});
+
+it.each(['login', 'credentials', 'delete'] as const)('prompts for MFA during %s and accepts a recovery code after a rejected authenticator code', async (mode) => {
+  const service = { host: 'host.example', api: 'https://host.example/v1' };
+  const account = accounts.accounts.one;
+  account.pkc = { createSigner: vi.fn() } as unknown as Account['pkc'];
+  if (mode !== 'login')
+    account.forgeHosting = { signedIn: { service, forgeRpcUrl: service.api, email: 'reader@example.test', signedInAt: 1 }, authKeys: { [service.api]: 'saved' } };
+  const action = mode === 'login' ? logInOnForge : mode === 'credentials' ? changeForgeCredentials : deleteForgeAccount;
+  vi.mocked(action).mockRejectedValueOnce({ code: 'mfa_required' }).mockRejectedValueOnce({ code: 'invalid_mfa' }).mockRejectedValueOnce({ code: 'rate_limited' });
+  await act(async () => showAccountDialog(mode));
+  const form = container.querySelector('form')!;
+  const input = (name: string) => form.querySelector<HTMLInputElement>('[name=' + name + ']')!;
+  const submit = () =>
+    act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+  if (mode === 'delete') input('confirm').checked = true;
+  else {
+    input('email').value = 'reader@example.test';
+    input('password').value = 'password-fixture';
+  }
+  expect(input('mfaCode')).toBeNull();
+  await submit();
+  expect(input('mfaCode').autocomplete).toBe('one-time-code');
+  input('mfaCode').value = '000123';
+  await submit();
+  expect(container.textContent).toContain(en.auth.invalidMfa);
+  expect(input('mfaCode').value).toBe('');
+  input('mfaCode').value = 'ABC-001234';
+  await submit();
+  if (mode === 'delete') expect(action).toHaveBeenLastCalledWith(service, 'device-key', 'ABC-001234');
+  else expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ mfaCode: 'ABC-001234' }));
+  expect(JSON.stringify(account.forgeHosting ?? {})).not.toContain('ABC-001234');
 });

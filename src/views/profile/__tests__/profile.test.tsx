@@ -106,6 +106,18 @@ describe('Profile', () => {
     expect(container.textContent).toContain('profile.noPosts');
   });
 
+  it('links to security settings on the registered service even with a separate profile node', async () => {
+    signInLocally();
+    const hosting = testState.accounts.one.forgeHosting;
+    hosting.signedIn.service.settings = 'http://localhost:9876/dashboard#security';
+    hosting.ownNode = { url: 'wss://other.example', authKey: 'local-key' };
+    await render();
+    const link = container.querySelector('a[href="http://localhost:9876/dashboard#security"]');
+    expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(container.innerHTML).not.toContain('saved-key');
+    expect(container.innerHTML).not.toContain('local-key');
+  });
+
   it('offers email sign-in to a guest with an existing device key', async () => {
     testState.forgeUrl = 'ws://localhost:9876';
     testState.accounts.one.forgeHosting = { authKeys: { [testState.forgeUrl]: 'legacy-key' } };

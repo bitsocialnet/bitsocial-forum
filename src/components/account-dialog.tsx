@@ -51,6 +51,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
   const preparation = useRef<AbortController | null>(null);
   const [submission, setSubmission] = useState<{ status: 'checking' | 'pending' } | { status: 'failed'; message: string }>();
   const [initialIdentity] = useState(activeIdentity);
+  const [mfaAttempt, setMfaAttempt] = useState(0);
   const [verifying, setVerifying] = useState(false);
   const [mismatch, setMismatch] = useState<string>();
   const locked = submission?.status === 'pending';
@@ -90,6 +91,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       setSubmission({ status: 'failed', message: 'auth.invalidService' });
       return;
     }
+    const mfaCode = mfaAttempt ? String(values.get('mfaCode') ?? '').trim() : undefined;
     const code = verifying ? String(values.get('code') ?? '').trim() : undefined;
     const displayName = String(values.get('displayName') ?? '').trim();
     if (isSignup && !displayName) {
@@ -117,14 +119,14 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
         );
         if (isActiveAccount) navigate('/profile');
       } else if (isLogin) {
-        await logIn({ email, password, hostName, acceptedKeyChange: mismatch });
+        await logIn({ email, password, hostName, mfaCode, acceptedKeyChange: mismatch });
       } else if (credentials) {
-        await changeCredentials({ email, password, hostName, code });
+        await changeCredentials({ email, password, hostName, code, mfaCode });
       } else if (mode === 'import') {
         await importBareKey(String(values.get('backup') ?? '').trim());
         navigate('/profile');
       } else if (mode === 'delete' && values.has('confirm')) {
-        await removeAccount();
+        await removeAccount(mfaCode);
       }
     } catch (caught) {
       if (check?.signal.aborted) return;
@@ -132,11 +134,17 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       const error = getForgeAccountErrorCode(caught);
       if (caught instanceof AccountKeyMismatch) {
         setSubmission(undefined);
+        setMfaAttempt(0);
         setMismatch(caught.earlierAccountId);
       } else if (error === 'email_unverified' && (isSignup || credentials)) {
         setSubmission(undefined);
+        setMfaAttempt(0);
         setVerifying(true);
         requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLInputElement>('#account-code')?.focus());
+      } else if ((isLogin || credentials || mode === 'delete') && !verifying && (error === 'mfa_required' || error === 'invalid_mfa')) {
+        setMfaAttempt((attempt) => attempt + 1);
+        setSubmission(error === 'invalid_mfa' ? { status: 'failed', message: 'auth.invalidMfa' } : undefined);
+        requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLInputElement>('#account-mfa')?.focus());
       } else setSubmission({ status: 'failed', message: errorKeys[error] ?? 'auth.requestFailed' });
       return;
     }
@@ -221,7 +229,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
                 spellCheck={false}
                 required
                 defaultValue={pending?.kind === mode ? pending.email : credentials ? signedIn?.email : undefined}
-                readOnly={busy || verifying || !!mismatch}
+                readOnly={busy || verifying || !!mismatch || mfaAttempt > 0}
               />
             </label>
             {isSignup && (
@@ -240,7 +248,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
                 autoComplete={isLogin ? 'current-password' : 'new-password'}
                 minLength={8}
                 required
-                readOnly={busy || verifying || !!mismatch}
+                readOnly={busy || verifying || !!mismatch || mfaAttempt > 0}
                 aria-describedby={!isLogin ? 'account-password-note' : undefined}
               />
             </label>
@@ -267,7 +275,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
                     autoComplete='off'
                     autoCapitalize='none'
                     spellCheck={false}
-                    readOnly={busy || verifying || !!mismatch}
+                    readOnly={busy || verifying || !!mismatch || mfaAttempt > 0}
                     onChange={(e) => setHost(e.currentTarget.value)}
                   />
                 </label>
@@ -301,6 +309,22 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
               </>
             )}
           </>
+        )}
+        {mfaAttempt > 0 && (
+          <label htmlFor='account-mfa'>
+            {t('auth.mfaCode')}
+            <input
+              key={mfaAttempt}
+              className={field}
+              required
+              id='account-mfa'
+              name='mfaCode'
+              autoComplete='one-time-code'
+              autoCapitalize='none'
+              spellCheck={false}
+              readOnly={busy}
+            />
+          </label>
         )}
         {submission?.status === 'failed' && <p role='alert'>{t(submission.message)}</p>}
         <Button type='submit' disabled={busy} variant={mode === 'delete' ? 'destructive' : 'default'}>
