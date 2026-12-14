@@ -859,6 +859,19 @@ describe('BSIP-26', () => {
     await expect(logIn(credentials)).rejects.toMatchObject({ earlierAccountId: 'guest' });
   });
 
+  it('can finish deletion after a reload when the provider confirms the key has no account', async () => {
+    await signUp(registration);
+    state.remove.mockRejectedValueOnce({ code: 'invalid_mfa' }).mockRejectedValueOnce({ code: 'no_account' });
+    await expect(removeAccount('000000')).rejects.toMatchObject({ code: 'invalid_mfa' });
+    expect(state.accounts.guest.forgeHosting.signedIn).toBeDefined();
+    await removeAccount();
+    const account = state.accounts.guest;
+    expect(account.forgeHosting.signedIn).toBeUndefined();
+    expect(account.forgeHosting.authKeys[HOST]).toBeUndefined();
+    expect(account.forgeHosting.bindings[service.host]).toBeUndefined();
+    expect(account.signer.privateKey).toBe('guest-key');
+  });
+
   it('retries local cleanup after a successful deletion without deleting twice', async () => {
     await signUp(registration);
     vi.mocked(setActiveAccount).mockRejectedValueOnce(new Error('could not activate'));

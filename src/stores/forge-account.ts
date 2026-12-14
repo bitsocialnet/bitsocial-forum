@@ -461,7 +461,12 @@ export const removeAccount = (mfaCode?: string) =>
     if (!signedIn) throw accountChanged();
     const sessionKey = getForgeSessionKey(account.id, signedIn);
     if (!deletedSessions.has(sessionKey)) {
-      await deleteForgeAccount(signedIn.service, account.signer.privateKey, mfaCode);
+      try {
+        await deleteForgeAccount(signedIn.service, account.signer.privateKey, mfaCode);
+      } catch (error) {
+        // A reload can lose the in-memory marker after remote deletion but before local cleanup.
+        if (getForgeAccountErrorCode(error) !== 'no_account') throw error;
+      }
       deletedSessions.add(sessionKey);
     }
     release();
