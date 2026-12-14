@@ -11,13 +11,15 @@ type HostProfileOptions = {
   signer: ForgeProfileSigner;
   authKey: string;
   displayName?: string;
+  rotate?: boolean;
+  feedOnly?: boolean;
 };
 
 const HOST_TIMEOUT_MS = 20_000;
 const ANCHOR_TIMEOUT_MS = 45_000;
 const CLEANUP_TIMEOUT_MS = 1_000;
 
-const normalizeForgeRpcUrl = (value: string) => {
+export const normalizeForgeRpcUrl = (value: string) => {
   const url = new URL(value.trim());
   const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
   if ((url.protocol !== 'wss:' && !(url.protocol === 'ws:' && loopback)) || url.username || url.password || url.search || url.hash || !/^\/*$/.test(url.pathname)) {
@@ -91,38 +93,12 @@ export const signWithAccountKey = async (privateKey: string, message: string) =>
   return { publicKey: publicKey + '='.repeat((4 - (publicKey.length % 4)) % 4), signature: bytesToBase64(new Uint8Array(signature)) };
 };
 
-const readJsonObject = async (response: Response): Promise<Record<string, unknown>> => {
-  const json: unknown = await response.json().catch(() => undefined);
-  return json && typeof json === 'object' ? (json as Record<string, unknown>) : {};
-};
-
-export const postToForge = async (url: string, body?: unknown, headers: Record<string, string> = {}) => {
-  const response = await fetch(url, {
-    method: 'POST',
-    credentials: 'omit',
-    redirect: 'error',
-    referrerPolicy: 'no-referrer',
-    signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
-    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  if (!response.ok) {
-    const { error, code } = await readJsonObject(response);
-    throw Object.assign(new Error(typeof error === 'string' ? error : `The profile host answered ${response.status}.`), {
-      code: typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined,
-    });
-  }
-  return readJsonObject(response);
-};
-
-/** The signed account proof is bound to this exact deployment origin. */
-export const getForgeHttpOrigin = (forgeRpcUrl: string) => normalizeForgeRpcUrl(forgeRpcUrl).replace(/^ws/, 'http');
-
-const profileCreateOptions = (ownerAddress: string, displayName?: string) => ({
+const profileCreateOptions = (ownerAddress: string, displayName?: string, feedOnly?: boolean) => ({
   ...(displayName?.trim() ? { title: displayName.trim() } : {}),
   roles: { [ownerAddress]: { role: 'owner' } },
   suggested: { uiType: 'author' },
   settings: {
+    ...(feedOnly ? { disablePubsubChallengeExchange: true } : {}),
     fetchThumbnailUrls: false,
     challenges: [{ name: 'fail', options: { error: 'Only the owner can post to this profile.' }, publicOptions: ['error'], exclude: [{ roles: ['owner'] }] }],
     pages: { posts: [{ name: 'new', preloaded: true }], replies: [] },
@@ -191,7 +167,7 @@ const connectToForge = async (forgeRpcUrl: string, authKey: string) => {
 };
 
 /** Creates or resumes the signer-addressed profile without changing the account's browsing client. */
-export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, displayName }: HostProfileOptions): Promise<ForgeProfile> => {
+export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, displayName, rotate, feedOnly }: HostProfileOptions): Promise<ForgeProfile> => {
   let pkc: ForgePkc | undefined;
   const secrets = [signer.privateKey, authKey ?? ''];
   try {
@@ -202,12 +178,15 @@ export const hostProfileOnForge = async ({ forgeRpcUrl, signer, authKey, display
     let candidate = await createForgeCommunity(pkc, { address: signer.address });
     let created = false;
     if (!isHosted(candidate)) {
-      candidate = await createForgeCommunity(pkc, { ...profileCreateOptions(signer.address, displayName), anchor: { publicKey: signer.address } });
+      candidate = await createForgeCommunity(pkc, { ...profileCreateOptions(signer.address, displayName, feedOnly), anchor: { publicKey: signer.address } });
       created = true;
     }
     const community = assertProfile(candidate, signer.address);
     let sequence: string | number | undefined = created ? 0 : undefined;
-    if (!created && community.anchorRecordSequence === undefined) {
+    // A move must beat the old minter's sequence. Never guess zero if the network is unavailable.
+    if (rotate) {
+      sequence = (await withTimeout(community.prepareAnchorPublish(), ANCHOR_TIMEOUT_MS)).nextSequence;
+    } else if (!created && community.anchorRecordSequence === undefined) {
       try {
         const prepared = await withTimeout(community.prepareAnchorPublish(), ANCHOR_TIMEOUT_MS);
         if (!prepared.hasPersistedAnchorRecord) sequence = prepared.nextSequence;

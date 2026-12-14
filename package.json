@@ -50,6 +50,7 @@
     "cz-conventional-changelog": "3.3.0",
     "element-source": "0.0.5",
     "events": "3.3.0",
+    "hash-wasm": "4.13.0",
     "husky": "4.3.8",
     "i18next": "26.5.7",
     "isomorphic-fetch": "3.0.0",

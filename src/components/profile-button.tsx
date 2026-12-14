@@ -4,7 +4,7 @@ import { NavLink } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import { isSignedInAccount } from '../stores/forge-account';
 import { showAccountDialog } from '../stores/use-account-dialog';
-import { getProfileHost } from '../stores/use-forge-profile-store';
+import { getProfileHost, readForgeHosting } from '../stores/use-forge-profile-store';
 import Avatar from './avatar';
 import { Button } from './button';
 
@@ -15,7 +15,7 @@ export default function ProfileButton() {
   const address: string | undefined = account?.author?.address;
   const displayName: string | undefined = account?.author?.displayName;
 
-  if (getProfileHost(account) && !isSignedInAccount(account)) {
+  if (getProfileHost(account) && !isSignedInAccount(account) && !readForgeHosting(account).localIdentity && !readForgeHosting(account).ownNode) {
     return (
       <>
         <Button size='sm' onClick={() => showAccountDialog('login')}>

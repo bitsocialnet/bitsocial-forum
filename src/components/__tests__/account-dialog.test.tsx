@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
-import { signUpOnForge, logOutOnForge } from '../../lib/forge-account';
+import { verifyForgeAccount, signUpOnForge, logOutOnForge, discoverAccountService } from '../../lib/forge-account';
 import { hostProfileOnForge, type ForgeProfile } from '../../lib/forge-profile';
 import { showAccountDialog } from '../../stores/use-account-dialog';
 import { useForgeProfileStore } from '../../stores/use-forge-profile-store';
@@ -23,6 +23,8 @@ vi.mock('@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js
 vi.mock('../../lib/forge-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/forge-account')>()),
   signUpOnForge: vi.fn(),
+  discoverAccountService: vi.fn(),
+  verifyForgeAccount: vi.fn(),
   logOutOnForge: vi.fn(),
 }));
 vi.mock('../../lib/forge-profile', async (importOriginal) => ({
@@ -47,7 +49,7 @@ let root: Root;
 beforeEach(async () => {
   vi.resetAllMocks();
   vi.stubEnv('VITE_FORGE_RPC_URL', 'wss://host.example');
-  vi.stubEnv('VITE_FORGE_RPC_TURNSTILE_SITEKEY', '');
+  vi.mocked(discoverAccountService).mockResolvedValue({ host: 'host.example', api: 'https://host.example/v1', node: 'wss://host.example' });
   accounts.activeAccountId = 'one';
   accounts.accounts = { one: { id: 'one', signer: { address: 'owner', privateKey: 'device-key' } } };
   useForgeProfileStore.setState({ byAccount: {} });
@@ -106,7 +108,7 @@ it('tells the user to log in when registration succeeded and saving the session 
   });
   expect(dialog.open).toBe(true);
   await act(async () => registration.resolve({ authKey: 'new-credential' }));
-  expect(logOutOnForge).toHaveBeenCalledWith('wss://host.example', 'new-credential');
+  expect(logOutOnForge).toHaveBeenCalledWith(expect.objectContaining({ node: 'wss://host.example' }), 'new-credential');
   expect(container.querySelector('[role=alert]')?.textContent).toMatch(/account was created.*log in/i);
   expect(container.textContent).not.toContain('private storage detail');
 });
@@ -140,4 +142,19 @@ it.each([true, false])('closes after registration while hosting is pending (regi
   } finally {
     await act(async () => hosting.reject(new Error('test cleanup')));
   }
+});
+
+it('uses a pending code and the original credentials to finish sign-up', async () => {
+  vi.mocked(signUpOnForge).mockRejectedValueOnce(Object.assign(new Error('verification'), { code: 'email_unverified' }));
+  vi.mocked(verifyForgeAccount).mockResolvedValueOnce({ authKey: 'new-credential' });
+  await submitSignup();
+  const input = container.querySelector<HTMLInputElement>('[name=code]')!;
+  expect(input.autocomplete).toBe('one-time-code');
+  expect(container.textContent).toContain(en.auth.verifyNote);
+  input.value = 'abcdef12';
+  await act(async () => {
+    input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(verifyForgeAccount).toHaveBeenCalledWith(expect.objectContaining({ code: 'abcdef12', email: 'reader@example.test', password: 'password-fixture' }));
+  expect(container.querySelector('dialog')).toBeNull();
 });

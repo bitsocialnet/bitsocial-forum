@@ -4890,6 +4890,7 @@ __metadata:
     cz-conventional-changelog: "npm:3.3.0"
     element-source: "npm:0.0.5"
     events: "npm:3.3.0"
+    hash-wasm: "npm:4.13.0"
     husky: "npm:4.3.8"
     i18next: "npm:26.5.7"
     isomorphic-fetch: "npm:3.0.0"
@@ -7052,6 +7053,13 @@ __metadata:
     inherits: "npm:^2.0.4"
     safe-buffer: "npm:^5.2.1"
   checksum: 10c0/6dc185b79bad9b6d525cd132a588e4215380fdc36fec6f7a8a58c5db8e3b642557d02ad9c367f5e476c7c3ad3ccffa3607f308b124e1ed80e3b80a1b254db61e
+  languageName: node
+  linkType: hard
+
+"hash-wasm@npm:4.13.0":
+  version: 4.13.0
+  resolution: "hash-wasm@npm:4.13.0"
+  checksum: 10c0/9dd3e8a360b4c333b5d59bf54d592c496a79b6d7ce25092d5509917e739dd1391fe3a92a22834828c69e87e5e97b4b7dad84e81378a80e92d1ae438d620ad305
   languageName: node
   linkType: hard
 

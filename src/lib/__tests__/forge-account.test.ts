@@ -1,221 +1,139 @@
-import { createPrivateKey, createPublicKey, verify, webcrypto } from 'node:crypto';
+import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decryptAccountKey, deriveAccountSecrets, encryptAccountKey, normalizePassword } from '../bsip26';
 import {
-  decryptAccountKey,
-  deriveAccountSecrets,
-  encryptAccountKey,
-  forgeAccountMessage,
+  changeForgeCredentials,
+  deleteForgeAccount,
+  discoverAccountService,
   getForgeAccountErrorCode,
   logInOnForge,
   logOutOnForge,
+  normalizeBareKey,
   normalizeEmail,
   signUpOnForge,
+  verifyForgeAccount,
 } from '../forge-account';
+import vectors from './bsip26-vectors.json';
 
 vi.mock('@pkcprotocol/pkc-js', () => ({ default: vi.fn(), createAnchorIpnsRecord: vi.fn() }));
-
-const HOST = 'wss://host.example';
-const EMAIL = 'me@example.com';
-const PASSWORD = 'correct horse';
-const PRIVATE_KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
-const DEFAULT_AUTH = '69as5-nmtwuytOTD86oLYx1yXSUe98A-QJWcLbEtr-A';
-const FAST_AUTH = 'IE4yaqXnDmxPjVT092ZwCWLyPe3QYPH7zmMW2GXuv7I';
-// Independent Node crypto fixture for the exact Seedit v1 KDF and AES-GCM wire format.
-const ENCRYPTED_KEY = {
-  v: 1,
-  kdf: 'pbkdf2-sha256',
-  iterations: 1000,
-  iv: 'AAECAwQFBgcICQoL',
-  ciphertext: 'T15gw0BFtNKxAwwh-LGdpHQB3pU49NZSwax_dTGho1q5tyn_68ZkOStpR22UDwaC',
-} as const;
-const jsonResponse = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-const loginOptions = { forgeRpcUrl: HOST, email: EMAIL, password: PASSWORD };
+const token = 'example-valid-token-0001';
+const service = { host: 'accounts.example', api: vectors.cases[0].keyProof.service };
+const first = vectors.cases[0];
+const login = { service, email: first.emailInput, password: first.passwordInput };
+const signup = { ...login, accountPrivateKey: first.accountPrivateKey };
+const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+const challenge = () => reply({ challenge: first.keyProof.challenge, expiresAt: Date.now() + 300000 });
+const request = vi.fn<typeof fetch>();
+const body = (index: number) => JSON.parse(String(request.mock.calls[index][1]?.body));
 
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('Worker', undefined);
 });
 afterEach(() => {
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  request.mockReset();
 });
 
-describe('Seedit-compatible account encryption', () => {
-  it('matches the fixed domain-separated KDF and wrapped signer fixtures', async () => {
-    const secrets = await deriveAccountSecrets(' Me@Example.com ', PASSWORD, 1000);
-    expect(normalizeEmail(' Me@Example.com ')).toBe(EMAIL);
-    expect(secrets.authSecret).toBe(FAST_AUTH);
-    expect(secrets.wrapKey.extractable).toBe(false);
-    await expect(decryptAccountKey(secrets.wrapKey, ENCRYPTED_KEY)).resolves.toBe(PRIVATE_KEY);
-    expect((await deriveAccountSecrets(EMAIL, PASSWORD)).authSecret).toBe(DEFAULT_AUTH);
-    expect((await deriveAccountSecrets('other@example.com', PASSWORD, 1000)).authSecret).not.toBe(FAST_AUTH);
-    expect((await deriveAccountSecrets(EMAIL, 'different password', 1000)).authSecret).not.toBe(FAST_AUTH);
-  });
-
-  it('wraps only the 32-byte signer seed with a fresh IV and a non-exportable key', async () => {
-    const { wrapKey } = await deriveAccountSecrets(EMAIL, PASSWORD, 1000);
-    const first = await encryptAccountKey(wrapKey, PRIVATE_KEY, 1000);
-    const second = await encryptAccountKey(wrapKey, PRIVATE_KEY, 1000);
-    expect(first).toMatchObject({ v: 1, kdf: 'pbkdf2-sha256', iterations: 1000 });
-    expect(first.iv).toMatch(/^[A-Za-z0-9_-]{16}$/);
-    expect(first.ciphertext).toMatch(/^[A-Za-z0-9_-]{64}$/);
-    expect(first.iv).not.toBe(second.iv);
-    expect(JSON.stringify(first)).not.toContain(PRIVATE_KEY);
-    await expect(decryptAccountKey(wrapKey, first)).resolves.toBe(PRIVATE_KEY);
-  });
-
-  it.each([
-    { ...ENCRYPTED_KEY, v: 2 },
-    { ...ENCRYPTED_KEY, kdf: 'other' },
-    { ...ENCRYPTED_KEY, iterations: 0 },
-    { ...ENCRYPTED_KEY, iterations: 2_000_001 },
-    { ...ENCRYPTED_KEY, iterations: Infinity },
-    { ...ENCRYPTED_KEY, iterations: 1.5 },
-    { ...ENCRYPTED_KEY, iv: 'invalid' },
-    { ...ENCRYPTED_KEY, ciphertext: 'A'.repeat(65) },
-    { ...ENCRYPTED_KEY, ciphertext: '!'.repeat(64) },
-    { ...ENCRYPTED_KEY, extra: 'A'.repeat(4096) },
-    null,
-  ])('rejects malformed or unbounded encrypted keys before decryption', async (encrypted) => {
-    const { wrapKey } = await deriveAccountSecrets(EMAIL, PASSWORD, 1000);
-    const decrypt = vi.spyOn(crypto.subtle, 'decrypt');
-    const error = await decryptAccountKey(wrapKey, encrypted).catch((failure: unknown) => failure);
-    expect(getForgeAccountErrorCode(error)).toBe('invalid_encrypted_key');
-    expect(decrypt).not.toHaveBeenCalled();
-  });
-
-  it('rejects an incorrect wrapping key with a safe local code', async () => {
-    const { wrapKey } = await deriveAccountSecrets(EMAIL, 'different password', 1000);
-    const error = await decryptAccountKey(wrapKey, ENCRYPTED_KEY).catch((failure: unknown) => failure);
-    expect(getForgeAccountErrorCode(error)).toBe('unlock_failed');
-    expect(String(error)).not.toContain('different password');
-  });
-});
-
-describe('Forge email/password account transport', () => {
-  it('signs up with Seedit-compatible secrets and a service-bound proof without sending the password or raw signer', async () => {
-    const requests: { url: string; init: RequestInit; body?: Record<string, unknown> }[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init: RequestInit) => {
-        requests.push({ url, init, body: init.body ? JSON.parse(String(init.body)) : undefined });
-        return url.endsWith('/auth/key-challenge')
-          ? jsonResponse(200, { challenge: 'kc.fixture.mac' })
-          : jsonResponse(201, { authKey: 'fk_device', credentialId: 'cred-1' });
-      }),
-    );
-    await expect(
-      signUpOnForge({
-        forgeRpcUrl: HOST,
-        email: ' Me@Example.com ',
-        password: PASSWORD,
-        accountPrivateKey: PRIVATE_KEY,
-        displayName: 'Me',
-        turnstileToken: 'anti-spam-proof',
-      }),
-    ).resolves.toEqual({ authKey: 'fk_device', credentialId: 'cred-1' });
-    expect(requests.map(({ url }) => url)).toEqual(['https://host.example/auth/key-challenge', 'https://host.example/auth/account/signup']);
-    const body = requests[1].body!;
-    expect(body).toMatchObject({ email: EMAIL, authSecret: DEFAULT_AUTH, displayName: 'Me', turnstileToken: 'anti-spam-proof', label: 'bitsocial-forum' });
-    const proof = body.keyProof as { publicKey: string; signature: string; challenge: string };
-    const privateKey = createPrivateKey({
-      key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(PRIVATE_KEY, 'base64')]),
-      format: 'der',
-      type: 'pkcs8',
+describe('BSIP-26 compatibility', () => {
+  for (const v of vectors.emailNormalization)
+    it('checks email ' + JSON.stringify(v.input), () => {
+      if (v.valid === false) expect(() => normalizeEmail(v.input)).toThrow('invalid_email');
+      else expect(normalizeEmail(v.input)).toEqual(v.email);
     });
-    const publicKey = createPublicKey(privateKey);
-    expect(verify(null, Buffer.from(forgeAccountMessage('https://host.example', 'kc.fixture.mac')), publicKey, Buffer.from(proof.signature, 'base64'))).toBe(true);
-    expect(proof.publicKey).toBe(Buffer.from(String(publicKey.export({ format: 'jwk' }).x), 'base64url').toString('base64'));
-    const { wrapKey } = await deriveAccountSecrets(EMAIL, PASSWORD);
-    await expect(decryptAccountKey(wrapKey, body.encryptedKey)).resolves.toBe(PRIVATE_KEY);
-    expect(JSON.stringify(requests)).not.toContain(PASSWORD);
-    expect(JSON.stringify(requests)).not.toContain(PRIVATE_KEY);
-    for (const { init } of requests) expect(init).toMatchObject({ credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+  for (const v of vectors.passwordNormalization)
+    it('checks password ' + JSON.stringify(v.input), () => {
+      if (v.valid === false) expect(() => normalizePassword(v.input)).toThrow('invalid_password');
+      else expect(Buffer.from(normalizePassword(v.input)).toString('hex')).toBe(v.nfcHex);
+    });
+  it('validates UTF-8 lengths, code points and canonical base64 without trimming passwords', () => {
+    expect(() => normalizeEmail('é'.repeat(126) + '@a.b')).toThrow();
+    expect(() => normalizePassword('😀'.repeat(7))).toThrow();
+    expect(normalizePassword(' password ')).toBe(' password ');
+    expect(() => normalizeBareKey(first.accountPrivateKey.slice(0, 42) + 'F')).toThrow('invalid_key');
   });
-
-  it('logs in using the default auth secret and unlocks an older compatible envelope', async () => {
-    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(200, { authKey: 'fk_device', credentialId: 'cred-2', encryptedKey: ENCRYPTED_KEY }));
-    vi.stubGlobal('fetch', fetch);
-    await expect(logInOnForge(loginOptions)).resolves.toEqual({ authKey: 'fk_device', credentialId: 'cred-2', privateKey: PRIVATE_KEY });
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch.mock.calls[0][0]).toBe('https://host.example/auth/account/login');
-    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ email: EMAIL, authSecret: DEFAULT_AUTH, label: 'bitsocial-forum' });
+  for (const v of vectors.cases)
+    it('matches the official ' + v.name + ' login, wrap and proof vectors', async () => {
+      const { authSecret, wrapKey } = await deriveAccountSecrets(v.emailInput, v.passwordInput);
+      expect(authSecret).toBe(v.authSecret);
+      expect(wrapKey.extractable).toBe(false);
+      await expect(decryptAccountKey(wrapKey, v.encryptedKey)).resolves.toBe(v.accountPrivateKey + '=');
+      const encrypted = await encryptAccountKey(wrapKey, v.accountPrivateKey);
+      expect(encrypted.iv).not.toBe(v.encryptedKey.iv);
+      await expect(decryptAccountKey(wrapKey, encrypted)).resolves.toBe(v.accountPrivateKey + '=');
+      request.mockResolvedValueOnce(reply({ challenge: v.keyProof.challenge, expiresAt: Date.now() + 300000 })).mockResolvedValueOnce(reply({ token }));
+      await expect(signUpOnForge({ service, email: v.emailInput, password: v.passwordInput, accountPrivateKey: v.accountPrivateKey })).resolves.toEqual({
+        authKey: token,
+      });
+      const payload = body(1);
+      expect(payload).toEqual({
+        email: v.email,
+        authSecret: v.authSecret,
+        label: expect.any(String),
+        encryptedKey: expect.any(Object),
+        keyProof: { challenge: v.keyProof.challenge, signature: v.keyProof.signature, publicKey: v.keyProof.publicKey },
+      });
+      await expect(decryptAccountKey(wrapKey, payload.encryptedKey)).resolves.toBe(v.accountPrivateKey + '=');
+      expect(JSON.stringify(request.mock.calls)).not.toContain(v.accountPrivateKey);
+    });
+  it('discovers a service, checks Turnstile and completes pending verification', async () => {
+    const antispam = { type: 'turnstile', sitekey: 'demo' };
+    request.mockResolvedValueOnce(reply({ v: 1, api: service.api, antispam, other: true }));
+    const discovered = await discoverAccountService('accounts.example');
+    expect(request.mock.calls[0][0]).toBe('https://accounts.example/.well-known/bitsocial-account');
+    expect(discovered).toEqual({ ...service, antispam });
+    await expect(signUpOnForge({ ...signup, service: discovered })).rejects.toThrow('antispam_failed');
+    request
+      .mockResolvedValueOnce(challenge())
+      .mockResolvedValueOnce(reply({ verification: 'email' }, 202))
+      .mockResolvedValueOnce(reply({ token }));
+    await expect(signUpOnForge({ ...signup, service: discovered, turnstileToken: 'pass' })).rejects.toThrow('email_unverified');
+    expect(body(2).antispam).toEqual({ type: 'turnstile', token: 'pass' });
+    await verifyForgeAccount({ ...login, code: '12345678' });
+    expect(body(3)).toEqual({ email: first.email, authSecret: first.authSecret, code: '12345678', label: expect.any(String) });
   });
-
-  it.each(['invalid_login', 'email_taken', 'origin_not_allowed', 'account_disabled', 'rate_limited'])(
-    'exposes the safe %s discriminator without retaining remote text',
-    async (code) => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () => jsonResponse(403, { code, error: `${PASSWORD} ${PRIVATE_KEY} fk_device` })),
-      );
-      const error = await logInOnForge(loginOptions).catch((failure: unknown) => failure);
-      expect(getForgeAccountErrorCode(error)).toBe(code);
-      expect(String(error)).not.toContain(PASSWORD);
-      expect(String(error)).not.toContain(PRIVATE_KEY);
-      expect(String(error)).not.toContain('fk_device');
-    },
-  );
-
-  it('maps unknown remote codes and network messages to a generic local error', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        throw new Error(`${PASSWORD} fk_secret`);
-      }),
-    );
-    const error = await logInOnForge(loginOptions).catch((failure: unknown) => failure);
-    expect(getForgeAccountErrorCode(error)).toBe('request_failed');
-    expect(String(error)).not.toContain(PASSWORD);
-    expect(String(error)).not.toContain('fk_secret');
-    expect(getForgeAccountErrorCode({ code: 'private-secret', message: 'remote' })).toBe('request_failed');
+  it('keeps credentials on the discovered endpoints and signs distinct actions', async () => {
+    request.mockResolvedValueOnce(challenge()).mockResolvedValueOnce(reply({ token })).mockResolvedValueOnce(challenge()).mockResolvedValueOnce(reply({}));
+    await changeForgeCredentials(signup);
+    await deleteForgeAccount(service, signup.accountPrivateKey);
+    expect(body(1).keyProof.signature).not.toBe(first.keyProof.signature);
+    expect(body(3)).toEqual({ keyProof: expect.any(Object) });
+    expect(body(3).keyProof.signature).not.toBe(body(1).keyProof.signature);
+    for (const [index, method] of ['challenge', 'credentials', 'challenge', 'delete'].entries()) {
+      expect(request.mock.calls[index]).toEqual([service.api + '/' + method, expect.objectContaining({ method: 'POST', credentials: 'omit', redirect: 'error' })]);
+    }
   });
-
-  it('revokes a newly issued credential when the envelope is malformed before deriving its claimed iteration count', async () => {
-    const fetch = vi.fn(async (url: string) =>
-      url.endsWith('/auth/account/login')
-        ? jsonResponse(200, { authKey: 'fk_device', encryptedKey: { ...ENCRYPTED_KEY, iterations: 1_000_000_000 } })
-        : jsonResponse(200, { ok: true }),
-    );
-    vi.stubGlobal('fetch', fetch);
-    const deriveBits = vi.spyOn(crypto.subtle, 'deriveBits');
-    const error = await logInOnForge(loginOptions).catch((failure: unknown) => failure);
-    expect(getForgeAccountErrorCode(error)).toBe('invalid_encrypted_key');
-    // One PBKDF2 plus one HKDF authentication derivation; no host-selected PBKDF2 follows.
-    expect(deriveBits).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenLastCalledWith('https://host.example/auth/account/logout', expect.objectContaining({ headers: { authorization: 'Bearer fk_device' } }));
+  it('restores a known key and logs out without sending a body', async () => {
+    request.mockResolvedValueOnce(reply({ token, encryptedKey: first.encryptedKey })).mockResolvedValueOnce(reply({}));
+    expect(await logInOnForge(login)).toEqual({ authKey: token, privateKey: first.accountPrivateKey + '=' });
+    await logOutOnForge(service, token);
+    expect(request.mock.calls[1][1]?.headers).toEqual({ authorization: 'Bearer ' + token });
+    expect(request.mock.calls[1][1]?.body).toBeUndefined();
   });
-
-  it('best-effort revokes an unwrappable signer without hiding the original local failure', async () => {
-    const fetch = vi.fn(async (url: string) =>
-      url.endsWith('/auth/account/login')
-        ? jsonResponse(200, { authKey: 'fk_device', encryptedKey: { ...ENCRYPTED_KEY, ciphertext: 'A' + ENCRYPTED_KEY.ciphertext.slice(1) } })
-        : jsonResponse(503, { code: 'invalid_request', error: `${PASSWORD} fk_device` }),
-    );
-    vi.stubGlobal('fetch', fetch);
-    const error = await logInOnForge(loginOptions).catch((failure: unknown) => failure);
-    expect(getForgeAccountErrorCode(error)).toBe('unlock_failed');
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(String(error)).not.toContain('fk_device');
+  it('rejects a modified envelope, revoking the token without making a replacement identity', async () => {
+    request.mockResolvedValueOnce(reply({ token, encryptedKey: { ...first.encryptedKey, iterations: 1 } })).mockResolvedValueOnce(reply({}));
+    await expect(logInOnForge(login)).rejects.toThrow('unlock_failed');
+    expect(request.mock.calls[1][0]).toBe(service.api + '/logout');
   });
-
-  it('logs out with only this device credential and checks the response', async () => {
-    const fetch = vi.fn(async () => jsonResponse(200, { ok: true }));
-    vi.stubGlobal('fetch', fetch);
-    await logOutOnForge(HOST, 'fk_device');
-    expect(fetch).toHaveBeenCalledWith(
-      'https://host.example/auth/account/logout',
-      expect.objectContaining({ method: 'POST', headers: { authorization: 'Bearer fk_device' }, credentials: 'omit', redirect: 'error' }),
-    );
-    fetch.mockResolvedValueOnce(jsonResponse(403, { code: 'unauthenticated', error: 'fk_device' }));
-    const error = await logOutOnForge(HOST, 'fk_device').catch((failure: unknown) => failure);
-    expect(getForgeAccountErrorCode(error)).toBe('unauthenticated');
-    expect(String(error)).not.toContain('fk_device');
+  it('rejects an expired challenge and sanitizes unknown errors', async () => {
+    request.mockResolvedValueOnce(reply({ challenge: 'bad', expiresAt: 1 }));
+    await expect(deleteForgeAccount(service, first.accountPrivateKey)).rejects.toThrow('invalid_challenge');
+    expect(getForgeAccountErrorCode({ code: 'unknown' })).toBe('request_failed');
+    request.mockResolvedValueOnce(reply({ error: 'unknown', message: 'private' }, 401));
+    await expect(logInOnForge(login)).rejects.toThrow('request_failed');
   });
-
-  it('rejects an unsafe host before sending any account material', async () => {
-    const fetch = vi.fn();
-    vi.stubGlobal('fetch', fetch);
-    await expect(logInOnForge({ ...loginOptions, forgeRpcUrl: 'ws://host.example' })).rejects.toThrow();
-    expect(fetch).not.toHaveBeenCalled();
+  it('rejects insecure discovery, credentials or fragments in endpoints, and non-bare nodes', async () => {
+    await expect(discoverAccountService('ws://other.example')).rejects.toThrow('invalid_service');
+    for (const extra of [
+      { api: 'http://other.example/api' },
+      { api: 'https://a:b@host.test/api' },
+      { api: 'https://host.test/#' },
+      { node: 'wss://host.test/path' },
+      { node: 'ws://127.0.0.1' },
+    ]) {
+      request.mockResolvedValueOnce(reply({ v: 1, api: service.api, ...extra }));
+      await expect(discoverAccountService('accounts.example')).rejects.toThrow('invalid_service');
+    }
   });
 });

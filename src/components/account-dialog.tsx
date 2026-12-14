@@ -2,44 +2,72 @@ import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { getForgeAccountErrorCode, logIn, signUp } from '../stores/forge-account';
+import {
+  AccountKeyMismatch,
+  activeIdentity,
+  changeCredentials,
+  defaultServiceHost,
+  getActiveHosting,
+  getForgeAccountErrorCode,
+  importBareKey,
+  logIn,
+  removeAccount,
+  signUp,
+} from '../stores/forge-account';
 import { showAccountDialog, useAccountDialog, type AccountDialogMode } from '../stores/use-account-dialog';
 import { Button } from './button';
+import { ExportKey } from './export-key';
 
 const field = 'mt-1.5 block h-11 w-full rounded-xl border border-input bg-background px-3 text-base text-foreground focus-visible:outline-blue-glow';
 
-// Translate known conditions locally. Host replies and credential-bearing URLs stay out of the dialog.
 const errorKeys: Record<string, string> = {
+  subscription_active: 'auth.subscriptionActive',
   registered_not_saved: 'auth.registeredNotSaved',
   invalid_login: 'auth.invalidLogin',
   email_taken: 'auth.emailTaken',
-  key_has_account: 'auth.keyHasAccount',
+  key_taken: 'auth.keyHasAccount',
   invalid_email: 'auth.invalidEmail',
+  invalid_password: 'auth.invalidPassword',
+  invalid_key: 'auth.invalidKey',
+  invalid_service: 'auth.invalidService',
+  invalid_code: 'auth.invalidCode',
+  email_unverified: 'auth.unverified',
+  no_account: 'auth.noAccount',
   rate_limited: 'auth.rateLimited',
   origin_not_allowed: 'auth.unavailable',
   antispam_failed: 'auth.challengeFailed',
+  unsupported_antispam: 'auth.unsupportedChallenge',
   account_disabled: 'auth.disabled',
-  no_app_key: 'auth.noAppKey',
   unlock_failed: 'auth.unlockFailed',
   invalid_encrypted_key: 'auth.unlockFailed',
 };
+const titles = { signup: 'auth.signupTitle', login: 'auth.loginTitle', import: 'auth.useBackup', credentials: 'auth.changeLogin', delete: 'auth.delete' };
+const actions = { signup: 'auth.signup', login: 'auth.login', import: 'auth.import', credentials: 'auth.saveLogin', delete: 'auth.delete' };
 
 function AccountForm({ mode }: { mode: AccountDialogMode }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const emailRef = useRef<HTMLInputElement>(null);
   const preparation = useRef<AbortController | null>(null);
   const [submission, setSubmission] = useState<{ status: 'checking' | 'pending' } | { status: 'failed'; message: string }>();
+  const [initialIdentity] = useState(activeIdentity);
+  const [verifying, setVerifying] = useState(false);
+  const [mismatch, setMismatch] = useState<string>();
   const locked = submission?.status === 'pending';
   const busy = locked || submission?.status === 'checking';
   const isSignup = mode === 'signup';
+  const isLogin = mode === 'login';
+  const credentials = mode === 'credentials';
+  const { signedIn, pending } = getActiveHosting();
+  const preset = credentials ? signedIn?.service.host : undefined;
+  const [host, setHost] = useState(() => preset || (pending?.kind === mode ? pending.service.host : defaultServiceHost()));
+  const [editingService, setEditingService] = useState(!host);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     dialog.showModal();
-    emailRef.current?.focus();
+    dialog.querySelector<HTMLInputElement>('input:not([type=hidden])')?.focus();
     return () => {
       preparation.current?.abort();
       dialog.close();
@@ -49,12 +77,27 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    if ((mode === 'delete' || credentials) && activeIdentity() !== initialIdentity) {
+      showAccountDialog(null);
+      return;
+    }
     const values = new FormData(event.currentTarget);
     const email = String(values.get('email') ?? '');
     const password = String(values.get('password') ?? '');
+    const hostName = String(values.get('hostName') ?? host).trim();
+    if ((credentials || isLogin || isSignup) && !hostName) {
+      setEditingService(true);
+      setSubmission({ status: 'failed', message: 'auth.invalidService' });
+      return;
+    }
+    const code = verifying ? String(values.get('code') ?? '').trim() : undefined;
     const displayName = String(values.get('displayName') ?? '').trim();
     if (isSignup && !displayName) {
       setSubmission({ status: 'failed', message: 'auth.nameRequired' });
+      return;
+    }
+    if (verifying && !code) {
+      setSubmission({ status: 'failed', message: 'auth.invalidCode' });
       return;
     }
     const check = isSignup ? new AbortController() : null;
@@ -63,7 +106,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
     try {
       if (check) {
         const { isActiveAccount } = await signUp(
-          { email, password, displayName },
+          { email, password, displayName, hostName, code },
           {
             signal: check.signal,
             onRegistering: () => {
@@ -73,13 +116,28 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
           },
         );
         if (isActiveAccount) navigate('/profile');
-      } else {
-        await logIn({ email, password });
+      } else if (isLogin) {
+        await logIn({ email, password, hostName, acceptedKeyChange: mismatch });
+      } else if (credentials) {
+        await changeCredentials({ email, password, hostName, code });
+      } else if (mode === 'import') {
+        await importBareKey(String(values.get('backup') ?? '').trim());
+        navigate('/profile');
+      } else if (mode === 'delete' && values.has('confirm')) {
+        await removeAccount();
       }
     } catch (caught) {
       if (check?.signal.aborted) return;
       preparation.current = null;
-      setSubmission({ status: 'failed', message: errorKeys[getForgeAccountErrorCode(caught)] ?? 'auth.requestFailed' });
+      const error = getForgeAccountErrorCode(caught);
+      if (caught instanceof AccountKeyMismatch) {
+        setSubmission(undefined);
+        setMismatch(caught.earlierAccountId);
+      } else if (error === 'email_unverified' && (isSignup || credentials)) {
+        setSubmission(undefined);
+        setVerifying(true);
+        requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLInputElement>('#account-code')?.focus());
+      } else setSubmission({ status: 'failed', message: errorKeys[error] ?? 'auth.requestFailed' });
       return;
     }
     showAccountDialog(null);
@@ -91,11 +149,8 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
     return true;
   }
 
-  function switchMode() {
-    if (!cancelPreparation()) return;
-    setSubmission(undefined);
-    showAccountDialog(isSignup ? 'login' : 'signup');
-    emailRef.current?.focus();
+  function switchMode(to: AccountDialogMode) {
+    if (cancelPreparation()) showAccountDialog(to);
   }
 
   return (
@@ -111,14 +166,13 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       onClose={(event) => {
         const dialog = event.currentTarget;
         if (dialog.open || !dialog.isConnected) return;
-        // Older browsers can force a close after repeated Escape presses.
         if (locked) dialog.showModal();
         else showAccountDialog(null);
       }}
     >
       <div className='flex items-start justify-between gap-3'>
         <h2 id='account-dialog-title' className='font-display text-xl font-semibold'>
-          {t(isSignup ? 'auth.signupTitle' : 'auth.loginTitle')}
+          {t(titles[mode])}
         </h2>
         <button
           type='button'
@@ -132,69 +186,150 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
           <X className='h-4 w-4' aria-hidden />
         </button>
       </div>
-      <form onSubmit={submit} className='mt-4 grid gap-4'>
-        <label className='text-sm' htmlFor='account-email'>
-          {t('auth.email')}
-          <input
-            className={field}
-            ref={emailRef}
-            id='account-email'
-            name='email'
-            type='email'
-            autoComplete='username'
-            autoCapitalize='none'
-            spellCheck={false}
-            required
-            maxLength={254}
-            readOnly={busy}
-          />
-        </label>
-        {isSignup && (
-          <label className='text-sm' htmlFor='account-display-name'>
-            {t('auth.displayName')}
-            <input className={field} id='account-display-name' name='displayName' autoComplete='nickname' required maxLength={30} readOnly={busy} />
-          </label>
+      <form onSubmit={submit} className='mt-4 grid min-w-0 gap-4 text-sm'>
+        {mode === 'import' ? (
+          <>
+            <p className='text-muted-foreground'>{t('auth.importNote')}</p>
+            <label htmlFor='account-backup'>
+              {t('auth.backup')}
+              <input className={field} id='account-backup' name='backup' type='password' autoComplete='off' required readOnly={busy} />
+            </label>
+          </>
+        ) : mode === 'delete' ? (
+          <>
+            <p className='break-all'>
+              {signedIn?.email} · {signedIn?.service.host}
+            </p>
+            <p>{t('auth.deleteNote')}</p>
+            <label>
+              <input type='checkbox' required name='confirm' disabled={busy} /> {t('auth.confirmDelete')}
+            </label>
+          </>
+        ) : (
+          <>
+            <label htmlFor='account-email'>
+              {t('auth.email')}
+              <input
+                className={field}
+                id='account-email'
+                name='email'
+                type='text'
+                inputMode='email'
+                autoComplete='username'
+                autoCapitalize='none'
+                autoCorrect='off'
+                spellCheck={false}
+                required
+                defaultValue={pending?.kind === mode ? pending.email : credentials ? signedIn?.email : undefined}
+                readOnly={busy || verifying || !!mismatch}
+              />
+            </label>
+            {isSignup && (
+              <label htmlFor='account-display-name'>
+                {t('auth.displayName')}
+                <input className={field} id='account-display-name' name='displayName' autoComplete='nickname' required maxLength={30} readOnly={busy || verifying} />
+              </label>
+            )}
+            <label htmlFor='account-password'>
+              {t(credentials ? 'auth.newPassword' : 'auth.password')}
+              <input
+                className={field}
+                id='account-password'
+                name='password'
+                type='password'
+                autoComplete={isLogin ? 'current-password' : 'new-password'}
+                minLength={8}
+                required
+                readOnly={busy || verifying || !!mismatch}
+                aria-describedby={!isLogin ? 'account-password-note' : undefined}
+              />
+            </label>
+            {!isLogin && (
+              <p id='account-password-note' className='text-muted-foreground'>
+                {t(isSignup ? 'auth.passwordNote' : 'auth.changeNote')}
+              </p>
+            )}
+            {preset ? (
+              <p className='break-all'>{preset}</p>
+            ) : (
+              <details className='min-w-0 text-muted-foreground' open={editingService} onToggle={(e) => setEditingService(e.currentTarget.open)}>
+                <summary className='cursor-pointer break-all'>
+                  {t('auth.service')} · {host}
+                </summary>
+                <label className='mt-2 block' htmlFor='account-host'>
+                  {t('auth.hostName')}
+                  <input
+                    id='account-host'
+                    name='hostName'
+                    className={field}
+                    value={host}
+                    required
+                    autoComplete='off'
+                    autoCapitalize='none'
+                    spellCheck={false}
+                    readOnly={busy || verifying || !!mismatch}
+                    onChange={(e) => setHost(e.currentTarget.value)}
+                  />
+                </label>
+              </details>
+            )}
+            {verifying && (
+              <>
+                <p role='status'>{t(isSignup ? 'auth.verifyNote' : 'auth.verifyChange')}</p>
+                <label htmlFor='account-code'>
+                  {t('auth.code')}
+                  <input className={field} required id='account-code' name='code' autoComplete='one-time-code' autoCapitalize='none' spellCheck={false} readOnly={busy} />
+                </label>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  disabled={busy}
+                  onClick={() => {
+                    setSubmission(undefined);
+                    setVerifying(false);
+                  }}
+                >
+                  {t('auth.editResend')}
+                </Button>
+              </>
+            )}
+            {mismatch && (
+              <>
+                <p role='alert'>{t('auth.keyMismatch')}</p>
+                <ExportKey accountId={mismatch} />
+              </>
+            )}
+          </>
         )}
-        <label className='text-sm' htmlFor='account-password'>
-          {t('auth.password')}
-          <input
-            className={field}
-            key={mode}
-            id='account-password'
-            name='password'
-            type='password'
-            autoComplete={isSignup ? 'new-password' : 'current-password'}
-            minLength={isSignup ? 8 : undefined}
-            required
-            readOnly={busy}
-            aria-describedby={isSignup ? 'account-password-note' : undefined}
-          />
-        </label>
-        {isSignup && (
-          <p id='account-password-note' className='text-sm text-muted-foreground'>
-            {t('auth.passwordNote')}
-          </p>
-        )}
-        {submission?.status === 'failed' && (
-          <p role='alert' className='text-sm text-foreground'>
-            {t(submission.message)}
-          </p>
-        )}
-        <Button type='submit' disabled={busy}>
-          {t(busy ? (isSignup ? 'auth.creating' : 'auth.loggingIn') : isSignup ? 'auth.signup' : 'auth.login')}
+        {submission?.status === 'failed' && <p role='alert'>{t(submission.message)}</p>}
+        <Button type='submit' disabled={busy} variant={mode === 'delete' ? 'destructive' : 'default'}>
+          {t(busy ? (isSignup ? 'auth.creating' : isLogin ? 'auth.loggingIn' : 'auth.saving') : verifying ? 'auth.verify' : mismatch ? 'auth.acceptKey' : actions[mode])}
         </Button>
       </form>
-      <p className='mt-4 text-center text-sm text-muted-foreground'>
-        {t(isSignup ? 'auth.haveAccount' : 'auth.needAccount')}{' '}
-        <button type='button' className='font-semibold text-foreground hover:text-blue-glow' disabled={locked} onClick={switchMode}>
-          {t(isSignup ? 'auth.login' : 'auth.signup')}
+      {(isLogin || isSignup) && (
+        <p className='mt-4 text-center text-sm text-muted-foreground'>
+          {t(isSignup ? 'auth.haveAccount' : 'auth.needAccount')}{' '}
+          <button
+            type='button'
+            className='font-semibold text-foreground hover:text-blue-glow'
+            disabled={locked}
+            onClick={() => switchMode(isSignup ? 'login' : 'signup')}
+          >
+            {t(isSignup ? 'auth.login' : 'auth.signup')}
+          </button>
+        </p>
+      )}
+      {isLogin && (
+        <button type='button' className='mt-3 block w-full text-center text-sm hover:text-blue-glow' disabled={locked} onClick={() => switchMode('import')}>
+          {t('auth.useBackup')}
         </button>
-      </p>
+      )}
     </dialog>
   );
 }
 
 export default function AccountDialog() {
   const mode = useAccountDialog((state) => state.mode);
-  return mode ? <AccountForm mode={mode} /> : null;
+  return mode ? <AccountForm key={mode} mode={mode} /> : null;
 }

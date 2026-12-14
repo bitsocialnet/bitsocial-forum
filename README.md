@@ -31,7 +31,9 @@ corepack yarn start
 
 `yarn start` serves the app at `https://bitsocial-forum.localhost` through Portless. Use `PORTLESS=0 yarn start` to run Vite directly.
 
-To enable Bitsocial email and password sign-in, set `VITE_FORGE_RPC_URL` in `.env.local` to a Forge instance with app-account support and restart Vite. Use Seedit's Forge instance to share accounts between the apps. Configure the Forum page's exact origin in the host's `FORGE_APP_ACCOUNT_ORIGINS`. A local instance can use `ws://127.0.0.1:9876`. Remote instances use `wss://`. If the host requires Turnstile, set `VITE_FORGE_RPC_TURNSTILE_SITEKEY` to its public site key.
+Set `VITE_FORGE_RPC_URL` in `.env.local` to the default BSIP-26 service's WebSocket origin and restart Vite. For local tests use `ws://127.0.0.1:9876`. For remote services use `wss://`. Use the same host as Seedit to restore the same identity. Configure the Forum page’s origin in Forge's `FORGE_APP_ACCOUNT_ORIGINS`. Discovery supplies the API, optional hosting node and any Turnstile site key. You can choose another service by host name in the login dialog.
+
+Under Profile you can save a bare key backup, change your login, or select your own node. A backup key restores your identity without a service. Keep it private. Moving an existing profile to another node preserves its address and does not copy previous posts.
 
 Sign-up creates a hosted profile. Existing users can log in with their Seedit credentials to open the same profile. The profile page includes logout and a retry if hosting did not finish.
 

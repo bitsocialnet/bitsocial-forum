@@ -31,7 +31,8 @@ Update this file in the same change that completes or reshapes an item. Decision
 
 ## M2: Posting
 
-- [x] Sign up and log in with a Bitsocial email and password on the same Forge host as Seedit
+- [x] Use BSIP-26 sign-up, login, verification, recovery, credential changes and deletion with the same account service as Seedit
+- [x] Import and export a bare account key and publish to an independently hosted profile
 - [ ] Import an exported Bitsocial account file
 - [ ] New topic with a flair picker that follows the community's `requirePostFlairs`
 - [ ] Reply and quote-reply, edit and delete
@@ -48,10 +49,12 @@ Update this file in the same change that completes or reshapes an item. Decision
 
 - [ ] Desktop build (Electron, as in 5chan) whose built-in node hosts the user's profile community
 - [x] Provision a Forge-hosted profile at sign-up and restore the same identity on another device at login
-- [ ] Export a hosted profile to a self-hosted node
+- [x] Move the profile address to a personal BSIP-17 node by rotating its minter
+- [ ] Copy previous profile posts to a replacement node
 - [x] Create a Forge-hosted author community from the profile page and reopen it at the account's address
 - [ ] Create the profile on the desktop node when the user chooses their own node
-- [ ] `/u/:name` profile pages from author communities, with crossposted history
+- [x] Read signed posts saved by Seedit on the shared profile and at the author community address
+- [ ] Dedicated `/u/:name` profile routes
 
 ## M5: Launch
 
