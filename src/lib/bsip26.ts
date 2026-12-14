@@ -198,7 +198,7 @@ async function fetchJson(url: string, options: RequestInit) {
       redirect: 'error',
       referrerPolicy: 'no-referrer',
       cache: 'no-store',
-      signal: AbortSignal.timeout(30000),
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
     });
     const body: unknown = await response.json();
     if (!isObject(body)) throw new AccountError('request_failed');
@@ -210,14 +210,14 @@ async function fetchJson(url: string, options: RequestInit) {
   }
 }
 
-export async function discoverAccountService(hostOrRpcUrl: string): Promise<AccountService> {
+export async function discoverAccountService(hostOrRpcUrl: string, signal?: AbortSignal): Promise<AccountService> {
   const input = hostOrRpcUrl.trim();
   if (!/^(?:(?:wss?|https?):\/\/)?[^/]+\/?$/i.test(input)) return invalidService();
   const plain = !input.includes('://');
   const url = parsedUrl(plain ? 'https://' + input : input.replace(/^ws/i, 'http'));
   if (plain && loopback(url)) url.protocol = 'http:';
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback(url))) return invalidService();
-  const { body, status } = await fetchJson(url.origin + '/.well-known/bitsocial-account', { method: 'GET' });
+  const { body, status } = await fetchJson(url.origin + '/.well-known/bitsocial-account', { method: 'GET', signal });
   if (status !== 200 || body.v !== 1) return invalidService();
   const local = url.protocol === 'http:';
   const service: AccountService = { host: url.host, api: endpoint(body.api, false, local) };

@@ -195,7 +195,7 @@ export const signUp = (
     const target = hostName?.trim() || defaultServiceHost();
     const retry = pending?.kind === 'signup' && pending.email === normalized && matchesHost(pending.service.host, target);
     if (code && !retry) throw accountChanged();
-    const service = retry ? pending.service : await discoverAccountService(hostName?.trim() || getForgeRpcUrl() || '');
+    const service = retry ? pending.service : await discoverAccountService(hostName?.trim() || getForgeRpcUrl() || '', preparation?.signal);
     preparation?.signal.throwIfAborted();
     const siteKey = service.antispam?.type === 'turnstile' ? service.antispam.sitekey : undefined;
     const turnstileToken = !code && siteKey ? await getTurnstileToken(siteKey, preparation?.signal) : undefined;

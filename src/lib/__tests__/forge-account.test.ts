@@ -77,6 +77,16 @@ describe('BSIP-26 compatibility', () => {
       await expect(decryptAccountKey(wrapKey, payload.encryptedKey)).resolves.toBe(v.accountPrivateKey + '=');
       expect(JSON.stringify(request.mock.calls)).not.toContain(v.accountPrivateKey);
     });
+  it('cancels provider discovery when the signup dialog closes', async () => {
+    const controller = new AbortController();
+    request.mockResolvedValueOnce(reply({ v: 1, api: service.api }));
+    const discovery = discoverAccountService('accounts.example', controller.signal);
+    const signal = request.mock.calls[0][1]?.signal;
+    controller.abort();
+    await discovery;
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('discovers a service, checks Turnstile and completes pending verification', async () => {
     const antispam = { type: 'turnstile', sitekey: 'demo' };
     request.mockResolvedValueOnce(reply({ v: 1, api: service.api, antispam, other: true }));
