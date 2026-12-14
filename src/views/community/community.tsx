@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import CategoryBadge from '../../components/category-badge';
 import NotFoundMessage from '../../components/not-found-message';
+import ProfilePosts from '../../components/profile-posts';
 import SortTabs from '../../components/sort-tabs';
 import TagList, { type Tag } from '../../components/tag-list';
 import TopicList from '../../components/topic-list';
@@ -21,6 +22,21 @@ export default function Community() {
 
   if (!communityAddress || !sort) {
     return <NotFoundMessage />;
+  }
+
+  const record = community.raw?.communityIpfs;
+  const profileKey = record?.anchor?.publicKey ?? community.publicKey;
+  if (record?.suggested?.uiType === 'author' && profileKey) {
+    return (
+      <div className='flex max-w-3xl flex-col gap-6'>
+        <header>
+          <h1 className='break-words font-display text-3xl font-semibold text-muted-foreground'>{record.title || getShortAddress(profileKey)}</h1>
+          <p className='mt-1 break-all text-sm text-muted-foreground'>{profileKey}</p>
+          {record.description && <p className='mt-2 break-words text-sm'>{record.description}</p>}
+        </header>
+        <ProfilePosts key={profileKey} address={profileKey} />
+      </div>
+    );
   }
 
   const postFlairs: Tag[] | undefined = community.flairs?.post;

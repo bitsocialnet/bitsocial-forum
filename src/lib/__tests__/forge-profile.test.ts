@@ -307,3 +307,21 @@ describe('read-only Forge profile lookup', () => {
     expect(community.publishAnchorRecord).not.toHaveBeenCalled();
   });
 });
+
+it('uses the live sequence for explicit minter rotation and fails closed on an unknown sequence', async () => {
+  const community = hostedCommunity();
+  rpcClient(community);
+  await hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY, rotate: true });
+  expect(createAnchorMock).toHaveBeenCalledWith(expect.objectContaining({ sequence: '9' }));
+  community.prepareAnchorPublish.mockRejectedValueOnce(new Error('unknown sequence'));
+  rpcClient(community);
+  await expect(hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY, rotate: true })).rejects.toThrow('unknown sequence');
+  expect(community.publishAnchorRecord).toHaveBeenCalledOnce();
+});
+
+it('stops an obsolete node move before publishing its anchor', async () => {
+  const community = hostedCommunity();
+  rpcClient(community);
+  await expect(hostProfileOnForge({ forgeRpcUrl: HOST, signer, authKey: AUTH_KEY, rotate: true, isCurrent: () => false })).rejects.toThrow();
+  expect(community.publishAnchorRecord).not.toHaveBeenCalled();
+});

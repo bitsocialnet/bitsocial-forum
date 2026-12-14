@@ -25,6 +25,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@bitsocial/bitsocial-react-hooks', () => ({
+  useFeed: () => ({ feed: [], hasMore: false }),
   useAccount: () => testState.accounts[testState.activeId],
   setAccount: vi.fn(async (account: Account) => {
     testState.accounts[account.id] = account;
@@ -43,6 +44,7 @@ vi.mock('../../../lib/forge-account', async (importOriginal) => ({
 }));
 vi.mock('../../../lib/forge-profile', () => ({
   getForgeRpcUrl: () => testState.forgeUrl,
+  signWithAccountKey: vi.fn(),
   hostProfileOnForge: vi.fn(),
 }));
 
@@ -54,7 +56,12 @@ function signInLocally() {
   testState.forgeUrl = 'ws://localhost:9876';
   testState.accounts.one.forgeHosting = {
     authKeys: { [testState.forgeUrl]: 'saved-key' },
-    signedIn: { forgeRpcUrl: testState.forgeUrl, email: 'reader@example.test', signedInAt: 1 },
+    signedIn: {
+      service: { host: 'localhost:9876', api: 'http://localhost:9876/v1', node: testState.forgeUrl },
+      forgeRpcUrl: testState.forgeUrl,
+      email: 'reader@example.test',
+      signedInAt: 1,
+    },
   };
 }
 
@@ -97,6 +104,18 @@ describe('Profile', () => {
     const createButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'profile.createNode');
     expect(createButton?.disabled).toBe(true);
     expect(container.textContent).toContain('profile.noPosts');
+  });
+
+  it('links to security settings on the registered service even with a separate profile node', async () => {
+    signInLocally();
+    const hosting = testState.accounts.one.forgeHosting;
+    hosting.signedIn.service.settings = 'http://localhost:9876/dashboard#security';
+    hosting.ownNode = { url: 'wss://other.example', authKey: 'local-key' };
+    await render();
+    const link = container.querySelector('a[href="http://localhost:9876/dashboard#security"]');
+    expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(container.innerHTML).not.toContain('saved-key');
+    expect(container.innerHTML).not.toContain('local-key');
   });
 
   it('offers email sign-in to a guest with an existing device key', async () => {
@@ -222,7 +241,7 @@ describe('Profile', () => {
     expect(container.textContent).toContain('auth.guestTitle');
     await click('auth.retryLogout');
     expect(testState.accounts.one.forgeHosting.signedOut).toBe(true);
-    expect(logOutOnForge).toHaveBeenCalledWith(testState.forgeUrl, 'saved-key');
+    expect(logOutOnForge).toHaveBeenCalledWith(expect.objectContaining({ node: testState.forgeUrl }), 'saved-key');
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.textContent).not.toContain('auth.retryLogout');
   });

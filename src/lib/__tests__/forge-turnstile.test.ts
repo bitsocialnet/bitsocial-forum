@@ -176,6 +176,7 @@ describe('Forge Turnstile token', () => {
     await Promise.resolve();
     expect(getOptions()).toMatchObject({
       sitekey: 'site-key',
+      action: 'signup',
       appearance: 'interaction-only',
       retry: 'never',
       'refresh-expired': 'never',

@@ -3,7 +3,9 @@ import { Server } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { AccountTools, OwnProfilePost } from './account-tools';
 import Avatar from '../../components/avatar';
+import ProfilePosts from '../../components/profile-posts';
 import Banner from '../../components/banner';
 import { Button } from '../../components/button';
 import { HOME_BANNER } from '../../lib/banners';
@@ -35,7 +37,10 @@ export default function Profile() {
   const displayName: string | undefined = account?.author?.displayName;
   const profile = getHostedProfile(account);
   const host = getProfileHost(account);
-  const session = isSignedInAccount(account) ? readForgeHosting(account).signedIn : undefined;
+  const { localIdentity, ownNode, signedIn } = readForgeHosting(account);
+  const session = isSignedInAccount(account) ? signedIn : undefined;
+  const profileAddress = profile?.address ?? (session || localIdentity ? account?.signer?.address : undefined);
+  const moving = profile && host && profile.forgeRpcUrl !== host;
   const sessionKey = session && getForgeSessionKey(account.id, session);
   const progress = useForgeProfileStore((state) => state.byAccount[account?.id]);
   const comments = [...(accountComments ?? [])].reverse();
@@ -59,7 +64,7 @@ export default function Profile() {
 
   const logoutError = (logout?.status === 'failed' || (guestRecovery && !retrying)) && <span role='alert'>{t('auth.logoutFailed')}</span>;
 
-  if (host && !sessionKey) {
+  if (host && !sessionKey && !localIdentity && !ownNode) {
     return (
       <section className='glass-panel max-w-xl px-6 py-6'>
         <h1 className='font-display text-2xl font-semibold'>{t('auth.guestTitle')}</h1>
@@ -74,6 +79,9 @@ export default function Profile() {
           <Button onClick={() => showAccountDialog('login')}>{t('auth.login')}</Button>
           <Button variant='outline' onClick={() => showAccountDialog('signup')}>
             {t('auth.signup')}
+          </Button>
+          <Button variant='outline' onClick={() => showAccountDialog('import')}>
+            {t('auth.useBackup')}
           </Button>
         </div>
       </section>
@@ -92,11 +100,13 @@ export default function Profile() {
             <h1 className='break-words font-display text-3xl font-semibold text-muted-foreground'>{displayName || t('profile.anonymous')}</h1>
             {address ? <p className='mt-1 break-all text-sm text-muted-foreground'>{address}</p> : null}
           </div>
-          <p className='text-sm text-muted-foreground sm:pt-4'>{t('profile.postCount', { count: comments.length })}</p>
+          {!profile && <p className='text-sm text-muted-foreground sm:pt-4'>{t('profile.postCount', { count: comments.length })}</p>}
         </div>
         {session && sessionKey && (
           <div className='flex flex-wrap items-center gap-3 border-t border-border/50 px-6 py-3 text-sm'>
-            <span className='min-w-0 break-all text-muted-foreground'>{session.email}</span>
+            <span className='min-w-0 break-all text-muted-foreground'>
+              {session.email} · {session.service.host}
+            </span>
             <Button type='button' variant='outline' size='sm' disabled={logout?.status === 'busy'} onClick={() => void signOut(sessionKey)}>
               {t('auth.logout')}
             </Button>
@@ -115,16 +125,23 @@ export default function Profile() {
           </span>
         </div>
         <p className='mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground'>{t('profile.nodeDescription')}</p>
-        {profile ? (
+        {profile && (
           <Link to={`/c/${profile.address}`} className='mt-3 inline-flex max-w-full items-center gap-2 text-sm text-muted-foreground hover:text-blue-glow'>
             <Server aria-hidden className='h-4 w-4 shrink-0' />
             <span className='break-all'>{profile.address}</span>
           </Link>
-        ) : (
+        )}
+        {(!profile || moving) && (
           <div className='mt-5 flex flex-wrap items-center gap-3'>
-            <Button disabled={!host || progress === 'creating'} onClick={() => void createForgeProfile(account.id)}>
-              {t('profile.createNode')}
+            {moving && <p className='text-sm text-muted-foreground'>{t('profile.moveNote')}</p>}
+            <Button disabled={!host || progress === 'creating'} onClick={() => void createForgeProfile(account.id, Boolean(moving))}>
+              {t(moving ? 'profile.moveNode' : 'profile.createNode')}
             </Button>
+            {ownNode && !profile && (
+              <Button variant='outline' disabled={progress === 'creating'} onClick={() => void createForgeProfile(account.id, true)}>
+                {t('profile.moveNode')}
+              </Button>
+            )}
             {progress === 'failed' ? (
               <span role='alert' className='text-sm text-muted-foreground'>
                 {t('profile.nodeFailed')}
@@ -134,14 +151,17 @@ export default function Profile() {
             ) : null}
           </div>
         )}
+        {ownNode && profile?.forgeRpcUrl === ownNode.url && <OwnProfilePost key={profile.address} address={profile.address} />}
       </section>
+      {account?.id && <AccountTools key={account.id} account={account} />}
 
+      {profileAddress && <ProfilePosts key={profileAddress} address={profileAddress} />}
       <section className='glass-panel px-6 py-5' aria-labelledby='profile-posts'>
         <h2 id='profile-posts' className={panelHeadingClassName}>
-          {t('profile.postsTitle')}
+          {t(profile ? 'profile.devicePosts' : 'profile.postsTitle')}
         </h2>
         {comments.length === 0 ? (
-          <p className='mt-3 text-sm text-muted-foreground'>{t('profile.noPosts')}</p>
+          <p className='mt-3 text-sm text-muted-foreground'>{t(profile ? 'profile.noDevicePosts' : 'profile.noPosts')}</p>
         ) : (
           <ul className='mt-2 divide-y divide-border/50'>
             {comments.map((comment, index) => {
