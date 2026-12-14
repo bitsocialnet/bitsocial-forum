@@ -1,5 +1,6 @@
 import { useCrosspost, useFeed, type Comment } from '@bitsocial/bitsocial-react-hooks';
 import { getPkcAddressFromPublicKey } from '@bitsocial/bitsocial-react-hooks/dist/lib/pkc-address.js';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { getShortAddress } from '../lib/community-identifier';
@@ -58,6 +59,17 @@ function ProfileEntry({ entry }: { entry: Comment }) {
   );
 }
 
+// A bare key might never publish a profile. Keep listening without promising a result.
+function ProfileLookup() {
+  const { t } = useTranslation();
+  const [waiting, setWaiting] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWaiting(false), 15000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return t(waiting ? 'topics.loading' : 'profile.historyPending');
+}
+
 /** Feed shared across clients. A profile node never supplies local drafts or pending posts. */
 export default function ProfilePosts({ address }: { address: string }) {
   const { t } = useTranslation();
@@ -93,7 +105,7 @@ export default function ProfilePosts({ address }: { address: string }) {
         </ul>
       ) : (
         <p className='mt-3 text-sm text-muted-foreground'>
-          {t(error || state === 'failed' ? 'profile.historyFailed' : hasMore && feed.length === 0 ? 'topics.loading' : 'profile.noSharedPosts')}
+          {error || state === 'failed' ? t('profile.historyFailed') : hasMore && feed.length === 0 ? <ProfileLookup key={address} /> : t('profile.noSharedPosts')}
         </p>
       )}
       {hasMore && feed.length > 0 && (

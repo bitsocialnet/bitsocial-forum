@@ -179,6 +179,7 @@
     "postsTitle": "Your posts",
     "sharedPosts": "Posts saved to this profile",
     "noSharedPosts": "No posts have been saved to this profile yet.",
+    "historyPending": "No shared posts found yet. If this profile publishes any, they’ll appear here.",
     "historyFailed": "Could not load posts from this profile.",
     "devicePosts": "Activity on this device",
     "noDevicePosts": "No posts or replies on this device yet.",

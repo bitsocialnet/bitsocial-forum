@@ -111,3 +111,23 @@ describe('public profile history', () => {
     expect(state.loadMore).toHaveBeenCalledOnce();
   });
 });
+
+it('ends the initial spinner for an unresolved key and still renders late posts', async () => {
+  vi.useFakeTimers();
+  try {
+    state.feed = [];
+    state.status = 'fetching';
+    await render();
+    expect(container.textContent).toContain('topics.loading');
+    await act(async () => {
+      vi.advanceTimersByTime(15000);
+    });
+    expect(container.textContent).toContain('profile.historyPending');
+    state.feed = [copy('late', 10)];
+    await render();
+    expect(container.textContent).toContain('saved late');
+    expect(container.textContent).not.toContain('profile.historyPending');
+  } finally {
+    vi.useRealTimers();
+  }
+});
