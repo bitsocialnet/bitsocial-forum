@@ -53,7 +53,9 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
   const [initialIdentity] = useState(activeIdentity);
   const [mfaAttempt, setMfaAttempt] = useState(0);
   const { signedIn, pending } = getActiveHosting();
-  const [verifying, setVerifying] = useState(() => pending?.kind === mode);
+  // Only the email and provider survive a reload. Re-enter the other fields when resuming.
+  const [verification, setVerification] = useState<'resume' | 'sent' | undefined>(() => (pending?.kind === mode ? 'resume' : undefined));
+  const verifying = verification !== undefined;
   const [mismatch, setMismatch] = useState<AccountKeyMismatch>();
   const locked = submission?.status === 'pending';
   const busy = locked || submission?.status === 'checking';
@@ -139,7 +141,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       } else if (error === 'email_unverified' && (isSignup || credentials)) {
         setSubmission(undefined);
         setMfaAttempt(0);
-        setVerifying(true);
+        setVerification('sent');
         requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLInputElement>('#account-code')?.focus());
       } else if ((isLogin || credentials || mode === 'delete') && !verifying && (error === 'mfa_required' || error === 'invalid_mfa')) {
         setMfaAttempt((attempt) => attempt + 1);
@@ -239,7 +241,15 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
             {isSignup && (
               <label htmlFor='account-display-name'>
                 {t('auth.displayName')}
-                <input className={field} id='account-display-name' name='displayName' autoComplete='nickname' required maxLength={30} readOnly={busy || verifying} />
+                <input
+                  className={field}
+                  id='account-display-name'
+                  name='displayName'
+                  autoComplete='nickname'
+                  required
+                  maxLength={30}
+                  readOnly={busy || verification === 'sent'}
+                />
               </label>
             )}
             <label htmlFor='account-password'>
@@ -252,7 +262,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
                 autoComplete={isLogin ? 'current-password' : 'new-password'}
                 minLength={8}
                 required
-                readOnly={busy || verifying || !!mismatch || mfaAttempt > 0}
+                readOnly={busy || verification === 'sent' || !!mismatch || mfaAttempt > 0}
                 aria-describedby={!isLogin ? 'account-password-note' : undefined}
               />
             </label>
@@ -299,7 +309,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
                   disabled={busy}
                   onClick={() => {
                     setSubmission(undefined);
-                    setVerifying(false);
+                    setVerification(undefined);
                   }}
                 >
                   {t('auth.editResend')}

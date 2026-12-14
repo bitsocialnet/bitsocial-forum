@@ -155,6 +155,27 @@ it.each([true, false])('closes after registration while hosting is pending (regi
   }
 });
 
+it('can finish email verification after closing and reopening signup without storing the password', async () => {
+  vi.mocked(signUpOnForge).mockRejectedValueOnce({ code: 'email_unverified' });
+  vi.mocked(verifyForgeAccount).mockResolvedValueOnce({ authKey: 'new-credential' });
+  await submitSignup();
+  await act(async () => showAccountDialog(null));
+  await act(async () => showAccountDialog('signup'));
+  const field = (name: string) => container.querySelector<HTMLInputElement>(`[name=${name}]`)!;
+  expect(field('email').readOnly).toBe(true);
+  expect(field('email').value).toBe('reader@example.test');
+  expect(field('password').value).toBe('');
+  expect(field('password').readOnly).toBe(false);
+  expect(field('displayName').readOnly).toBe(false);
+  field('displayName').value = 'Reader';
+  field('password').value = 'password-fixture';
+  field('code').value = 'abcdef12';
+  await act(async () => field('code').form!.requestSubmit());
+  expect(verifyForgeAccount).toHaveBeenCalledWith(expect.objectContaining({ code: 'abcdef12', email: 'reader@example.test', password: 'password-fixture' }));
+  expect(signUpOnForge).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('dialog')).toBeNull();
+});
+
 it('uses a pending code and the original credentials to finish sign-up', async () => {
   vi.mocked(signUpOnForge).mockRejectedValueOnce(Object.assign(new Error('verification'), { code: 'email_unverified' }));
   vi.mocked(verifyForgeAccount).mockResolvedValueOnce({ authKey: 'new-credential' });
