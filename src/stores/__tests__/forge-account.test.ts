@@ -806,7 +806,43 @@ describe('BSIP-26', () => {
     await logIn({ ...credentials, acceptedKeyChange: 'guest' });
     expect(state.accounts[state.activeAccountId].signer.address).toBe('restored-address');
     expect(exportBareKey('guest')).toBe('guest-key');
+    const replacement = state.activeAccountId;
+    await logOut();
+    await logIn(credentials);
+    expect(state.activeAccountId).toBe(replacement);
+    await logOut();
+    state.createSigner.mockResolvedValueOnce({ address: 'third-address', privateKey: 'third-key' });
+    await expect(logIn(credentials)).rejects.toMatchObject({ earlierAccountId: replacement });
   });
+
+  it('transfers only the confirmed service and email, preserving unrelated bindings and the previous signer', async () => {
+    const bindings = { [service.host]: 'other@example.com', 'other.host': 'me@example.com' };
+    state.accounts.guest.forgeHosting = { bindings, pending: { service, email: 'me@example.com', kind: 'credentials' } };
+    await expect(logIn(credentials)).rejects.toMatchObject({ earlierAccountId: 'guest' });
+    await logIn({ ...credentials, acceptedKeyChange: 'guest' });
+    expect(state.accounts.guest.forgeHosting.bindings).toEqual(bindings);
+    expect(state.accounts.guest.forgeHosting.pending).toBeUndefined();
+    expect(exportBareKey('guest')).toBe('guest-key');
+    await logOut();
+    await logIn(credentials);
+  });
+
+  it.each(['binding save', 'activation'])('keeps the original key binding when replacement %s fails', async (step) => {
+    const previous = { signedOut: true, bindings: { [service.host]: 'me@example.com' } };
+    state.accounts.guest.forgeHosting = previous;
+    if (step === 'activation') vi.mocked(setActiveAccount).mockRejectedValueOnce(new Error('save failed'));
+    else
+      vi.mocked(setAccount).mockImplementation(async (account) => {
+        await saveAccount(account);
+        if (account.id === 'guest' && !account.forgeHosting.bindings?.[service.host]) throw new Error('save failed');
+      });
+    await expect(logIn({ ...credentials, acceptedKeyChange: 'guest' })).rejects.toThrow('save failed');
+    expect(state.activeAccountId).toBe('guest');
+    expect(state.accounts.guest.forgeHosting).toEqual(previous);
+    expect(state.logOut).toHaveBeenCalledExactlyOnceWith(service, 'new-key');
+    await expect(logIn(credentials)).rejects.toMatchObject({ earlierAccountId: 'guest' });
+  });
+
   it('keeps the old login active until a credentials change verifies and deletes using the account key', async () => {
     await signUp(registration);
     state.change.mockRejectedValueOnce(pending);

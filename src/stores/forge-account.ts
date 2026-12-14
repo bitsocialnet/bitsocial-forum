@@ -272,6 +272,26 @@ const persistSession = async (account: Account, service: AccountService, email: 
   }
 };
 
+// Move only the accepted login. Keep the old signer and its other providers intact.
+// This runs inside persistSession so either save or activation failing restores both accounts.
+const replaceBinding = async (earlier: Account, host: string, email: string, activate: () => Promise<void>) => {
+  const current = currentAccount(earlier.id, earlier.signer.address);
+  const previous = readForgeHosting(current);
+  const hosting = { ...previous };
+  if (hosting.bindings?.[host] === email) {
+    hosting.bindings = { ...hosting.bindings };
+    delete hosting.bindings[host];
+  }
+  if (hosting.pending?.service.host === host && hosting.pending.email === email) delete hosting.pending;
+  try {
+    await setAccount({ ...current, forgeHosting: hosting });
+    await activate();
+  } catch (error) {
+    await setAccount({ ...currentAccount(earlier.id, earlier.signer.address), forgeHosting: previous });
+    throw error;
+  }
+};
+
 /** Login only reads the remote profile; an absent or unfinished profile remains explicitly retryable. */
 const restoreProfile = async (accountId: string, address: string, host: string, authKey: string) => {
   const matchesSession = (account: Account | undefined) =>
@@ -321,13 +341,17 @@ export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }:
       const signer = await active.pkc.createSigner({ privateKey: session.privateKey, type: 'ed25519' });
       target = await queueAccountWrite(async () => {
         if (getActiveAccount()?.id !== active.id) throw accountChanged();
-        const earlier = findBinding(service, normalizeEmail(email));
+        const normalized = normalizeEmail(email);
+        const earlier = findBinding(service, normalized);
         if (earlier && earlier.signer.address !== signer.address && earlier.id !== acceptedKeyChange) throw new AccountKeyMismatch(earlier.id);
         const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer));
-        await persistSession(account, service, email, session, async () => {
+        const activate = async () => {
           if (getActiveAccount()?.id !== active.id) throw accountChanged();
           await setActiveAccount(currentAccount(account.id, signer.address).name);
-        });
+        };
+        await persistSession(account, service, email, session, () =>
+          earlier && earlier.id !== account.id ? replaceBinding(earlier, service.host, normalized, activate) : activate(),
+        );
         return account;
       });
     } catch (error) {
