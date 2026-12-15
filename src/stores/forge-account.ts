@@ -121,17 +121,20 @@ const createFreshSigner = async (account: Account): Promise<ForgeProfileSigner> 
   return signer;
 };
 
-const createAccountForSigner = async (signer: ForgeProfileSigner & { shortAddress?: string }, forgeHosting?: { browsingGuest: true }): Promise<Account> => {
+const createAccountForSigner = async (signer: ForgeProfileSigner & { shortAddress?: string }, source: 'signup' | 'guest' | 'restore'): Promise<Account> => {
   const eth = await getEthWalletFromPkcPrivateKey(signer.privateKey);
   // Import writes this signer from the start and assigns the new local account its own ID.
   const account = {
     id: crypto.randomUUID(),
     name: `Account ${signer.shortAddress ?? signer.address}`,
     version: getActiveAccount()?.version,
+    ethWalletDerivation: 'hkdf-v1',
+    // Only locally generated signers are known never to have served as legacy wallet keys.
+    signerSeedExposed: source === 'restore',
     createdAt: Math.floor(Date.now() / 1000),
     signer,
     author: { address: signer.address, ...(eth ? { wallets: { eth } } : {}) },
-    ...(forgeHosting && { forgeHosting }),
+    ...(source === 'guest' && { forgeHosting: { browsingGuest: true } }),
   };
   await importAccount(JSON.stringify({ account }));
   const imported = findAccountForSigner(signer.address);
@@ -139,7 +142,7 @@ const createAccountForSigner = async (signer: ForgeProfileSigner & { shortAddres
   return imported;
 };
 
-const createBrowsingGuest = async (account: Account) => createAccountForSigner(await createFreshSigner(account), { browsingGuest: true });
+const createBrowsingGuest = async (account: Account) => createAccountForSigner(await createFreshSigner(account), 'guest');
 
 const findBrowsingGuest = (accountId: string) =>
   Object.values(getAccounts()).find((account) => {
@@ -216,7 +219,7 @@ export const signUp = (
       // Keep the exact signer until verification. Never persist a password or an auth secret.
       if (getForgeRequestErrorCode(error) === 'email_unverified') {
         await queueAccountWrite(async () => {
-          const current = needsNewIdentity ? await createAccountForSigner(signer) : currentAccount(active.id, signer.address);
+          const current = needsNewIdentity ? await createAccountForSigner(signer, 'signup') : currentAccount(active.id, signer.address);
           await savePending(current, { service, email: normalized, kind: 'signup' });
           if (needsNewIdentity && getActiveAccount()?.id === active.id) await setActiveAccount(current.name);
         });
@@ -226,7 +229,7 @@ export const signUp = (
     let accountId: string;
     try {
       accountId = await queueAccountWrite(async () => {
-        const current = needsNewIdentity ? await createAccountForSigner(signer) : currentAccount(active.id, signer.address);
+        const current = needsNewIdentity ? await createAccountForSigner(signer, 'signup') : currentAccount(active.id, signer.address);
         const registered = { ...current, author: { ...current.author, displayName: displayName.trim() } };
         await persistSession(registered, service, email, session, async () => {
           const selected = getActiveAccount();
@@ -368,12 +371,13 @@ export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }:
             throw new AccountKeyMismatch(earlier.id, signer.address, service.host, normalized);
           }
         }
-        const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer));
+        const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer, 'restore'));
         const activate = async () => {
           if (getActiveAccount()?.id !== active.id) throw accountChanged();
           await setActiveAccount(currentAccount(account.id, signer.address).name);
         };
-        await persistSession(account, service, email, session, () =>
+        // BSIP-26 supplies no wallet history. Mark even a known signer without changing its saved wallet.
+        await persistSession({ ...account, signerSeedExposed: true }, service, email, session, () =>
           earlier && earlier.id !== account.id ? replaceBinding(earlier, service.host, normalized, activate) : activate(),
         );
         return account;
@@ -393,9 +397,9 @@ export const importBareKey = (backup: string) =>
     const signer = await active.pkc.createSigner({ type: 'ed25519', privateKey: normalizeBareKey(backup) });
     await queueAccountWrite(async () => {
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
-      const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer));
+      const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer, 'restore'));
       const { signedOut: _signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
-      await setAccount({ ...account, forgeHosting: { ...hosting, localIdentity: true } });
+      await setAccount({ ...account, signerSeedExposed: true, forgeHosting: { ...hosting, localIdentity: true } });
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       await setActiveAccount(account.name);
     });

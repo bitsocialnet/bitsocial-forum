@@ -95,6 +95,7 @@ beforeEach(() => {
     const { account } = JSON.parse(json);
     const id = `account-${Object.keys(state.accounts).length + 1}`;
     state.accounts[id] = makeAccount(id, { ...account, id });
+    return state.accounts[id];
   });
   let generated = 0;
   state.createSigner.mockImplementation(async (options?: { privateKey: string }) => {
@@ -226,6 +227,7 @@ describe('signUp', () => {
     expect(state.accounts.guest).toBe(previous);
     const created = state.accounts[state.activeAccountId];
     expect(created.signer).toEqual(signers[2]);
+    expect(created).toMatchObject({ ethWalletDerivation: 'hkdf-v1', signerSeedExposed: false });
     expect(created.author.wallets.eth.address).toBe('wallet-for-fresh-key-3');
     await vi.waitFor(() => expect(getHostedProfile(state.accounts[created.id])?.address).toBe(signers[2].address));
   });
@@ -352,6 +354,7 @@ describe('logIn', () => {
     await logIn(credentials);
     const restored = state.accounts[state.activeAccountId];
     expect(restored.id).not.toBe('guest');
+    expect(restored).toMatchObject({ ethWalletDerivation: 'hkdf-v1', signerSeedExposed: true });
     expect(restored.signer).toEqual({ address: 'restored-address', privateKey: 'restored-key' });
     expect(restored.author).toMatchObject({ address: 'restored-address', displayName: 'Restored name', wallets: { eth: { address: 'wallet-for-restored-key' } } });
     expect(restored.forgeHosting).toMatchObject({ profile: profile('restored-address'), signedIn: { service, forgeRpcUrl: HOST, email: 'me@example.com' } });
@@ -365,7 +368,9 @@ describe('logIn', () => {
     const existingProfile = { ...profile('restored-address'), createdAt: 0 };
     state.accounts.previous = makeAccount('previous', {
       signer: { address: 'restored-address', privateKey: 'restored-key' },
-      author: { address: 'restored-address', displayName: 'Local name' },
+      author: { address: 'restored-address', displayName: 'Local name', wallets: { eth: { address: '0xexternal' } } },
+      ethWalletDerivation: 'hkdf-v1',
+      signerSeedExposed: false,
       history: ['old-post', 'old-vote'],
       forgeHosting: { signedOut: true, profile: existingProfile, authKeys: { 'wss://other.example': 'other-key' } },
     });
@@ -373,7 +378,11 @@ describe('logIn', () => {
     await logIn(credentials);
     expect(state.activeAccountId).toBe('previous');
     expect(state.accounts.previous.history).toEqual(['old-post', 'old-vote']);
-    expect(state.accounts.previous.author.displayName).toBe('Local name');
+    expect(state.accounts.previous).toMatchObject({
+      author: { displayName: 'Local name', wallets: { eth: { address: '0xexternal' } } },
+      ethWalletDerivation: 'hkdf-v1',
+      signerSeedExposed: true,
+    });
     expect(state.accounts.previous.forgeHosting).toMatchObject({ profile: existingProfile, authKeys: { [HOST]: 'new-key', 'wss://other.example': 'other-key' } });
     expect(state.accounts.previous.forgeHosting.signedOut).toBeUndefined();
     expect(importAccount).not.toHaveBeenCalled();
@@ -628,6 +637,7 @@ describe('logOut', () => {
     await logOut();
     const browsingId = state.activeAccountId;
     expect(state.accounts[browsingId].forgeHosting.browsingGuest).toBe(true);
+    expect(state.accounts[browsingId]).toMatchObject({ ethWalletDerivation: 'hkdf-v1', signerSeedExposed: false });
     state.createSigner.mockResolvedValueOnce({ address: 'guest-address', privateKey: 'guest-key' });
     state.logIn.mockResolvedValueOnce({ authKey: 'login-key', privateKey: 'guest-key' });
     await logIn(credentials);
@@ -912,10 +922,30 @@ describe('BSIP-26', () => {
     expect(state.accounts.guest.forgeHosting.signedIn).toBeUndefined();
     expect(state.accounts.guest.signer.privateKey).toBe('guest-key');
   });
+  it.each([
+    { ethWalletDerivation: 'legacy', signerSeedExposed: true, address: '0xlegacy' },
+    { ethWalletDerivation: 'hkdf-v1', signerSeedExposed: true, address: '0xrotated' },
+    { ethWalletDerivation: 'hkdf-v1', signerSeedExposed: false, address: '0xexternal' },
+  ])('marks an imported signer and preserves its saved wallet $address', async ({ ethWalletDerivation, signerSeedExposed, address }) => {
+    const author = { address: 'restored-address', wallets: { eth: { address, signature: { signature: 'saved-proof' } } } };
+    state.accounts.previous = makeAccount('previous', {
+      signer: { address: 'restored-address', privateKey: 'my-backup-key=' },
+      author,
+      ethWalletDerivation,
+      signerSeedExposed,
+    });
+    await importBareKey('my-backup-key=');
+    expect(state.activeAccountId).toBe('previous');
+    expect(state.accounts.previous).toMatchObject({ author, ethWalletDerivation, signerSeedExposed: true, forgeHosting: { localIdentity: true } });
+    expect(getEthWalletFromPkcPrivateKey).not.toHaveBeenCalled();
+    expect(importAccount).not.toHaveBeenCalled();
+    expect(state.discover).not.toHaveBeenCalled();
+  });
   it('imports without contacting a provider, hosts independently and restores the same identity by proof', async () => {
     await importBareKey('my-backup-key=');
     const id = state.activeAccountId;
     expect(exportBareKey(id)).toBe('my-backup-key');
+    expect(state.accounts[id]).toMatchObject({ ethWalletDerivation: 'hkdf-v1', signerSeedExposed: true });
     expect(getProfileHost(state.accounts[id])).toBeUndefined();
     expect(state.discover).not.toHaveBeenCalled();
     await setOwnNode(id, { url: 'wss://own.test', authKey: 'own-key' });
