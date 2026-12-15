@@ -368,7 +368,9 @@ describe('logIn', () => {
     const existingProfile = { ...profile('restored-address'), createdAt: 0 };
     state.accounts.previous = makeAccount('previous', {
       signer: { address: 'restored-address', privateKey: 'restored-key' },
-      author: { address: 'restored-address', displayName: 'Local name' },
+      author: { address: 'restored-address', displayName: 'Local name', wallets: { eth: { address: '0xexternal' } } },
+      ethWalletDerivation: 'hkdf-v1',
+      signerSeedExposed: false,
       history: ['old-post', 'old-vote'],
       forgeHosting: { signedOut: true, profile: existingProfile, authKeys: { 'wss://other.example': 'other-key' } },
     });
@@ -376,7 +378,11 @@ describe('logIn', () => {
     await logIn(credentials);
     expect(state.activeAccountId).toBe('previous');
     expect(state.accounts.previous.history).toEqual(['old-post', 'old-vote']);
-    expect(state.accounts.previous.author.displayName).toBe('Local name');
+    expect(state.accounts.previous).toMatchObject({
+      author: { displayName: 'Local name', wallets: { eth: { address: '0xexternal' } } },
+      ethWalletDerivation: 'hkdf-v1',
+      signerSeedExposed: true,
+    });
     expect(state.accounts.previous.forgeHosting).toMatchObject({ profile: existingProfile, authKeys: { [HOST]: 'new-key', 'wss://other.example': 'other-key' } });
     expect(state.accounts.previous.forgeHosting.signedOut).toBeUndefined();
     expect(importAccount).not.toHaveBeenCalled();
@@ -915,6 +921,25 @@ describe('BSIP-26', () => {
     expect(state.remove).toHaveBeenCalledWith(service, 'guest-key', 'ABC-1234');
     expect(state.accounts.guest.forgeHosting.signedIn).toBeUndefined();
     expect(state.accounts.guest.signer.privateKey).toBe('guest-key');
+  });
+  it.each([
+    { ethWalletDerivation: 'legacy', signerSeedExposed: true, address: '0xlegacy' },
+    { ethWalletDerivation: 'hkdf-v1', signerSeedExposed: true, address: '0xrotated' },
+    { ethWalletDerivation: 'hkdf-v1', signerSeedExposed: false, address: '0xexternal' },
+  ])('marks an imported signer and preserves its saved wallet $address', async ({ ethWalletDerivation, signerSeedExposed, address }) => {
+    const author = { address: 'restored-address', wallets: { eth: { address, signature: { signature: 'saved-proof' } } } };
+    state.accounts.previous = makeAccount('previous', {
+      signer: { address: 'restored-address', privateKey: 'my-backup-key=' },
+      author,
+      ethWalletDerivation,
+      signerSeedExposed,
+    });
+    await importBareKey('my-backup-key=');
+    expect(state.activeAccountId).toBe('previous');
+    expect(state.accounts.previous).toMatchObject({ author, ethWalletDerivation, signerSeedExposed: true, forgeHosting: { localIdentity: true } });
+    expect(getEthWalletFromPkcPrivateKey).not.toHaveBeenCalled();
+    expect(importAccount).not.toHaveBeenCalled();
+    expect(state.discover).not.toHaveBeenCalled();
   });
   it('imports without contacting a provider, hosts independently and restores the same identity by proof', async () => {
     await importBareKey('my-backup-key=');

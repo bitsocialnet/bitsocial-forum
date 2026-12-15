@@ -35,6 +35,8 @@ Set `VITE_FORGE_RPC_URL` in `.env.local` to the default BSIP-26 service's WebSoc
 
 Under Profile you can save a bare key backup, change your login, or select your own node. A backup key restores your identity without a service. Keep it private. Moving an existing profile to another node preserves its address and does not copy previous posts.
 
+**Restoring an older account?** Keep a full account backup before switching devices. A login or bare key restores the signer but carries no wallet history. On a new device the built-in ETH address can differ from a legacy address. Check the address before using it. Signing in to an existing local account preserves its saved wallet.
+
 Sign-up creates a hosted profile. Existing users can log in with their Seedit credentials to open the same profile. The profile page includes logout and a retry if hosting did not finish.
 
 | Command | What it does |

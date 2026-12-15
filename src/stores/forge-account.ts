@@ -376,7 +376,8 @@ export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }:
           if (getActiveAccount()?.id !== active.id) throw accountChanged();
           await setActiveAccount(currentAccount(account.id, signer.address).name);
         };
-        await persistSession(account, service, email, session, () =>
+        // BSIP-26 supplies no wallet history. Mark even a known signer without changing its saved wallet.
+        await persistSession({ ...account, signerSeedExposed: true }, service, email, session, () =>
           earlier && earlier.id !== account.id ? replaceBinding(earlier, service.host, normalized, activate) : activate(),
         );
         return account;
@@ -398,7 +399,7 @@ export const importBareKey = (backup: string) =>
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer, 'restore'));
       const { signedOut: _signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
-      await setAccount({ ...account, forgeHosting: { ...hosting, localIdentity: true } });
+      await setAccount({ ...account, signerSeedExposed: true, forgeHosting: { ...hosting, localIdentity: true } });
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       await setActiveAccount(account.name);
     });
