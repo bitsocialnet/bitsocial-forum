@@ -22,7 +22,7 @@ React 19, TypeScript, Vite, Zustand, React Router (hash routing), [`@bitsocial/b
 
 ## Development
 
-Requires Node 22 (see `.nvmrc`) and Corepack.
+Use Node 22.24.0 (see `.nvmrc`) and Corepack.
 
 ```sh
 corepack yarn install
