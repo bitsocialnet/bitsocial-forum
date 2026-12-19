@@ -22,14 +22,16 @@ React 19, TypeScript, Vite, Zustand, React Router (hash routing), [`@bitsocial/b
 
 ## Development
 
-Use Node 22.24.0 (see `.nvmrc`) and Corepack.
+Use Node 24.24.0 and Corepack for local HTTPS development. Portless requires Node 24 or newer. With Node 22.24.0 from `.nvmrc`, use `PORTLESS=0 yarn start` to run Vite directly.
 
 ```sh
 corepack yarn install
 corepack yarn start
 ```
 
-`yarn start` serves the app at `https://bitsocial-forum.localhost` through Portless. Use `PORTLESS=0 yarn start` to run Vite directly.
+`yarn start` serves the app at `https://bitsocial-forum.localhost` through Portless.
+
+Installing Portless leaves an existing proxy running with its old network settings. Once the shared proxy is idle, run `yarn portless proxy stop`, then `yarn start`. The updated proxy listens on loopback by default.
 
 Set `VITE_FORGE_RPC_URL` in `.env.local` to the default BSIP-26 service's WebSocket origin and restart Vite. For local tests use `ws://127.0.0.1:9876`. For remote services use `wss://`. Use the same host as Seedit to restore the same identity. Configure the Forum page’s origin in Forge's `FORGE_APP_ACCOUNT_ORIGINS`. Discovery supplies the API, optional hosting node and any Turnstile site key. You can choose another service by host name in the login dialog.
 
