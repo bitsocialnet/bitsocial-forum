@@ -1,10 +1,31 @@
-# Bitsocial Forum
+<h1 align="center">
+  <img src="public/logo-small.png" alt="" width="42" align="middle">
+  Bitsocial Forum
+</h1>
 
-The official forum for Bitsocial projects, and the third Bitsocial client after [Seedit](https://github.com/bitsocialnet/seedit) and [5chan](https://github.com/bitsocialnet/5chan). It will be served at `forum.bitsocial.net`.
+<p align="center">
+  A place to discuss the projects behind Bitsocial.<br>
+  <a href="#development">Run locally</a> · <a href="docs/sections.md">Browse sections</a> · <a href="docs/roadmap.md">Roadmap</a>
+</p>
 
-Bitsocial discussion is currently split across Telegram, Twitter and GitHub. The forum gives every major project a section of its own, in a client that works like Bitsocial's other apps: serverless, with no global admins, and with content loaded peer-to-peer in the browser.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sections.png">
+  <img src="docs/screenshots/sections-light.png" alt="Bitsocial Forum’s home page with the project sidebar and section directory" width="100%">
+</picture>
 
-> **Public prerelease.** The forum reads Bitsocial communities and supports creating a Forge-hosted profile. Posting, public author pages and section communities are still in development. Progress is tracked in [docs/roadmap.md](docs/roadmap.md).
+Bitsocial Forum is the official forum for Bitsocial projects. It reads the same peer-to-peer communities as [Seedit](https://github.com/bitsocialnet/seedit) and [5chan](https://github.com/bitsocialnet/5chan), with a forum view for browsing topics and following discussions.
+
+> **Public prerelease.** You can read communities and create a Forge-hosted profile. Posting, public author pages and the communities behind the sections are still in development. The planned home is `forum.bitsocial.net`.
+
+## One discussion, two clients
+
+Open `#/c/askseedit.bso` in a [local build](#development) to browse AskSeedit. Choose **Pancakes or waffles?** and you’ll see the same question and reply you can [read in Seedit](https://seedit.app/#/s/askseedit.bso/comments/QmVZ62VuHYXavTwe9UN2kSMGy9SxxvYDn6jBfg4FpRPrfi).
+
+![AskSeedit topics ordered by recent activity](docs/screenshots/topics.png)
+
+![The Pancakes or waffles? discussion and its reply in Bitsocial Forum](docs/screenshots/discussion.png)
+
+_The topic list and thread show archived data from [AskSeedit](https://seeditarchive.org/c/QmVZ62VuHYXavTwe9UN2kSMGy9SxxvYDn6jBfg4FpRPrfi) on Seedit Archive._
 
 ## How sections work
 
