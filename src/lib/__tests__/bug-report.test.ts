@@ -71,6 +71,16 @@ describe('community publication', () => {
     expect(result).toEqual({ status: 'accepted', cid: 'receipt' });
     expect(post.stop).toHaveBeenCalledOnce();
   });
+  it('stops waiting for a receipt even if the arriving challenge is unsupported', async () => {
+    const { pkc, post } = setup();
+    const waiting = vi.fn();
+    const result = publishReport(pkc, report, new AbortController().signal, vi.fn(), waiting);
+    await vi.waitFor(() => expect(waiting).toHaveBeenLastCalledWith(true));
+    post.emit('challenge', { challenges: { 0: { type: 'unsupported', challenge: 'Question' } } });
+    await expect(result).rejects.toThrow();
+    expect(waiting).toHaveBeenLastCalledWith(false);
+    expect(post.publishChallengeAnswers).not.toHaveBeenCalled();
+  });
   it('does not send a late answer after closing', async () => {
     const { pkc, post } = setup();
     const controller = new AbortController();
