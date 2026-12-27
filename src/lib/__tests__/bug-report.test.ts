@@ -21,6 +21,8 @@ describe('public report', () => {
       for (const [k, v] of Object.entries(details)) expect(report.content).toContain(k + ': ' + v);
       expect(report.content).not.toMatch(/personal|secret|Test agent/);
       expect(makeReport('password=private', details)).toBeUndefined();
+      expect(makeReport('Key import failed: ' + 'A'.repeat(43), details)).toBeUndefined();
+      expect(makeReport('A'.repeat(43) + '=', details)).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type Draft = { message: string; files: File[]; link: string };
+export type Draft = { message: string; files: File[]; link: string; unconfirmed?: boolean };
 const empty = (): Draft => ({ message: '', files: [], link: '' });
 
 type ReportState = {
