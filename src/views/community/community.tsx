@@ -30,7 +30,7 @@ export default function Community() {
     return (
       <div className='flex max-w-3xl flex-col gap-6'>
         <header>
-          <h1 className='break-words font-display text-3xl font-semibold text-muted-foreground'>{record.title || getShortAddress(profileKey)}</h1>
+          <h1 className='break-words font-display text-3xl font-semibold text-headline'>{record.title || getShortAddress(profileKey)}</h1>
           <p className='mt-1 break-all text-sm text-muted-foreground'>{profileKey}</p>
           {record.description && <p className='mt-2 break-words text-sm'>{record.description}</p>}
         </header>
@@ -51,9 +51,9 @@ export default function Community() {
         ) : (
           <p className='font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground'>{t('community.eyebrow')}</p>
         )}
-        <h1 className='mt-2 break-words font-display text-3xl font-semibold text-muted-foreground'>{community.title || getShortAddress(communityAddress)}</h1>
+        <h1 className='mt-2 break-words font-display text-3xl font-semibold text-headline'>{community.title || getShortAddress(communityAddress)}</h1>
         {community.description ? <p className='mt-1 max-w-3xl text-sm text-muted-foreground'>{community.description}</p> : null}
-        <p className='mt-1 break-all text-xs text-muted-foreground/80'>{communityAddress}</p>
+        <p className='mt-1 break-all text-xs text-muted-foreground/95'>{communityAddress}</p>
         <TagList tags={postFlairs} getTagPath={getTagPath} className='mt-3' />
       </header>
 

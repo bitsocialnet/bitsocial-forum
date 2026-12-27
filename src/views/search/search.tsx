@@ -46,7 +46,7 @@ export default function Search() {
   return (
     <div className='max-w-4xl'>
       <header className='mb-6'>
-        <h1 className='font-display text-3xl font-semibold text-muted-foreground'>{t('search.title')}</h1>
+        <h1 className='font-display text-3xl font-semibold text-headline'>{t('search.title')}</h1>
         {raw ? (
           <ul className='mt-4 flex flex-wrap items-center gap-2' aria-label={t('search.activeFilters')}>
             {query.section ? <QueryChip label={section?.title ?? query.section} color={section?.color} removePath={without({ section: undefined })} /> : null}

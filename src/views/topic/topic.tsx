@@ -35,7 +35,7 @@ export default function Topic() {
   return (
     <div className='max-w-3xl'>
       <header className='mb-6'>
-        <h1 className='break-words font-display text-3xl font-semibold leading-tight text-muted-foreground'>
+        <h1 className='break-words font-display text-3xl font-semibold leading-tight text-headline'>
           {comment.title || (isLoaded ? t('topics.untitled') : isFailed ? t('topic.loadFailed') : t('topic.loading'))}
         </h1>
         <div className='mt-2 flex flex-wrap items-center gap-3'>

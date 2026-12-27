@@ -11,7 +11,7 @@ const itemClassName =
   'flex items-center gap-2.5 rounded-full border border-transparent px-3 py-1.5 text-sm text-muted-foreground transition-[background-color,border-color,box-shadow,color] duration-500 ease-in-out hover:transition-none';
 const hoverItemClassName = 'hover:blue-tint';
 const activeItemClassName = 'blue-selected font-medium text-foreground';
-const groupTitleClassName = 'px-3 pb-1.5 font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground/80';
+const groupTitleClassName = 'px-3 pb-1.5 font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground/95';
 
 function navItemClassName({ isActive }: { isActive: boolean }) {
   return cn(itemClassName, isActive ? activeItemClassName : hoverItemClassName);

@@ -19,7 +19,7 @@ export default function AboutSections() {
     <article className='max-w-3xl'>
       <header className='mb-6'>
         <p className='font-display text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground'>{t('aboutSections.eyebrow')}</p>
-        <h1 className='mt-2 font-display text-3xl font-semibold text-muted-foreground md:text-4xl'>{t('aboutSections.title')}</h1>
+        <h1 className='mt-2 font-display text-3xl font-semibold text-headline md:text-4xl'>{t('aboutSections.title')}</h1>
         <p className='mt-3 text-base leading-relaxed text-muted-foreground'>{t('aboutSections.intro')}</p>
       </header>
 

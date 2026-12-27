@@ -6,14 +6,17 @@ colors:
   electric-blue: "#2563eb"
   silver-bright: "#e5e7eb"
   dark-background: "hsl(0 0% 0%)"
-  dark-foreground: "hsl(0 0% 93%)"
-  dark-muted-foreground: "hsl(0 0% 68%)"
+  dark-foreground: "hsl(218 5% 92.8%)"
+  dark-muted-foreground: "hsl(218 5% 73.3%)"
+  dark-headline: "hsl(218 5% 81.6%)"
   dark-border: "hsl(0 0% 27%)"
   light-background: "hsl(0 0% 100%)"
-  light-foreground: "hsl(0 0% 10%)"
+  light-foreground: "hsl(218 5% 10.5%)"
+  light-muted-foreground: "hsl(218 5% 32%)"
+  light-headline: "hsl(218 5% 24%)"
   light-border: "hsl(0 0% 89.8%)"
 typography:
-  display: "Exo 600, muted-foreground grey: page headings, labels, controls"
+  display: "Exo 600: page headings in headline silver, labels and controls in muted-foreground grey"
   body: "Manrope 400 to 600: topic titles, posts, descriptions"
   label: "Exo 600, uppercase, 0.18em tracking: category groups and eyebrows"
 rounded:
@@ -52,7 +55,7 @@ Tokens and surfaces are in `src/index.css`, copied from bitsocial-web's chain si
 - **Glass panels:** topic tables, category tables, threads and empty states sit in `glass-panel` (bitsocial.net's glass card: 1.5rem radius, subtle border, glass gradient, blur). Rows inside are divided by hairlines at half border opacity.
 - **Glass footer:** `footer-glass` with 2rem top corners, compact.
 - **Drawer:** the mobile sidebar uses `sheet-glass`, like bitsocial.net's slide-over sheets.
-- **Headings and labels:** Exo 600 in `muted-foreground` grey with near-zero tracking for page headings; uppercase Exo labels with 0.18em tracking for category groups and eyebrows. Topic titles and posts stay in Manrope for reading.
+- **Headings and labels:** Exo 600 in `headline` silver with near-zero tracking for page headings; uppercase Exo labels with 0.18em tracking for category groups and eyebrows. Topic titles and posts stay in Manrope for reading.
 - **Controls:** pills. The primary button is Protocol Blue with Silver Bright text, brightening to Electric Blue on hover. Outline buttons and nav pills have a 1px border that turns Electric Blue on hover.
 - **Selection:** `blue-selected` (blue-tinted border and fill with the selected-filter glow) marks the active nav pill, sidebar item, tag and profile button.
 - **Hover:** `blue-hover` gives sidebar items, icon buttons, pills and tags an eased (100ms) blue tint and border. No grey hover fills.

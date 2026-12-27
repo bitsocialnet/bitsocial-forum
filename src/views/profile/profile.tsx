@@ -97,7 +97,7 @@ export default function Profile() {
             <Avatar name={displayName} seed={address} size={80} />
           </div>
           <div className='min-w-0 flex-1 sm:pt-3'>
-            <h1 className='break-words font-display text-3xl font-semibold text-muted-foreground'>{displayName || t('profile.anonymous')}</h1>
+            <h1 className='break-words font-display text-3xl font-semibold text-headline'>{displayName || t('profile.anonymous')}</h1>
             {address ? <p className='mt-1 break-all text-sm text-muted-foreground'>{address}</p> : null}
           </div>
           {!profile && <p className='text-sm text-muted-foreground sm:pt-4'>{t('profile.postCount', { count: comments.length })}</p>}

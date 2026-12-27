@@ -25,7 +25,7 @@ export default function SiteFooter() {
             </li>
           ))}
         </ul>
-        <p className='font-display tracking-wide text-muted-foreground/80'>{t('footer.version', { version: import.meta.env.VITE_APP_VERSION })}</p>
+        <p className='font-display tracking-wide text-muted-foreground/95'>{t('footer.version', { version: import.meta.env.VITE_APP_VERSION })}</p>
       </div>
     </footer>
   );
