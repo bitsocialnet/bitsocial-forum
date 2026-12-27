@@ -1,6 +1,17 @@
 import { getEthWalletFromPkcPrivateKey, importAccount, setAccount, setActiveAccount, type Account } from '@bitsocial/bitsocial-react-hooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AccountKeyMismatch, changeCredentials, exportBareKey, importBareKey, logIn, logOut, removeAccount, signUp, useGuestLogoutRecovery } from '../forge-account';
+import {
+  AccountKeyMismatch,
+  changeCredentials,
+  exportBareKey,
+  getActiveTransport,
+  importBareKey,
+  logIn,
+  logOut,
+  removeAccount,
+  signUp,
+  useGuestLogoutRecovery,
+} from '../forge-account';
 import { setOwnNode, createForgeProfile, getHostedProfile, getProfileHost, isSignedInAccount, useForgeProfileStore } from '../use-forge-profile-store';
 
 const HOST = 'wss://host.example';
@@ -961,4 +972,13 @@ describe('BSIP-26', () => {
     await setOwnNode(id);
     expect(getProfileHost(state.accounts[id])).toBe(HOST);
   });
+});
+
+it('borrows only the active transport and never falls back to another account while loading', () => {
+  const pkc = { createSigner: vi.fn() };
+  state.accounts = { current: { pkc, signer: { address: 'private' } } as unknown as Account };
+  state.activeAccountId = 'current';
+  expect(getActiveTransport()).toBe(pkc);
+  state.activeAccountId = 'loading';
+  expect(getActiveTransport()).toBeUndefined();
 });

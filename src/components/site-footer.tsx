@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { BITSOCIAL_URL, DOCS_URL, GITHUB_URL, STATS_URL, TELEGRAM_URL, TWITTER_URL } from '../lib/site';
+import { openBugReport } from './bug-report-button';
 
 // A compact version of bitsocial.net's glass footer, with the forum's version and license at bottom right.
 export default function SiteFooter() {
@@ -24,6 +25,11 @@ export default function SiteFooter() {
               </a>
             </li>
           ))}
+          <li>
+            <button type='button' aria-haspopup='dialog' onClick={openBugReport} className='transition-colors hover:text-foreground'>
+              {t('footer.reportBug')}
+            </button>
+          </li>
         </ul>
         <p className='font-display tracking-wide text-muted-foreground/95'>{t('footer.version', { version: import.meta.env.VITE_APP_VERSION })}</p>
       </div>

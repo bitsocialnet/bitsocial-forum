@@ -1,0 +1,60 @@
+.bug-report {
+  --bug-gap: 1rem;
+  @apply m-auto w-[28rem] rounded-3xl border border-border bg-background p-4 font-body text-sm text-foreground sm:p-6;
+}
+
+.bug-report::backdrop {
+  @apply overflow-hidden overscroll-contain bg-black/55;
+}
+
+.bug-report > header {
+  @apply mb-4;
+}
+
+.bug-report h2 {
+  @apply font-display text-xl font-semibold;
+}
+
+.bug-report :is(p, dt, footer > span, .bug-attach > span) {
+  @apply text-muted-foreground;
+}
+
+.bug-report a {
+  @apply font-semibold text-foreground hover:text-blue-glow;
+}
+
+.bug-report :is(input:not([type='file']), textarea) {
+  @apply block w-full rounded-xl border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-blue-glow;
+}
+
+.bug-report button {
+  @apply rounded-full border border-border px-4 py-2 font-display text-sm font-medium text-muted-foreground transition-colors hover:border-blue-glow hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.bug-report .bug-close {
+  @apply size-8 shrink-0 border-transparent p-0 text-xl leading-none hover:border-transparent hover:bg-blue-core/10;
+}
+
+.bug-report button[type='submit'] {
+  @apply border-transparent bg-blue-core text-silver-bright enabled:hover:bg-blue-glow;
+}
+
+.bug-report .bug-images button {
+  @apply px-2 py-1 text-xs;
+}
+
+.bug-report summary {
+  @apply cursor-pointer font-semibold text-muted-foreground hover:text-foreground;
+}
+
+.bug-report [role='alert'] {
+  @apply text-red-700 dark:text-red-300;
+}
+
+.bug-report > form > footer {
+  @apply border-t border-border pt-4;
+}
+
+.bug-report footer > span {
+  @apply text-xs;
+}
