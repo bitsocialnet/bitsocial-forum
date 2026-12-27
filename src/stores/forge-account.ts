@@ -64,6 +64,7 @@ export { isSignedInAccount } from './use-forge-profile-store';
 
 const getAccounts = (): Record<string, Account> => accountsStore.getState().accounts ?? {};
 const getActiveAccount = (): Account | undefined => getAccounts()[accountsStore.getState().activeAccountId ?? ''];
+export const getActiveTransport = () => getActiveAccount()?.pkc;
 export const getActiveHosting = () => readForgeHosting(getActiveAccount());
 export const activeIdentity = () => {
   const account = getActiveAccount();
