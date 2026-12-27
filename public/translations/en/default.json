@@ -266,5 +266,11 @@
   "bug_unconfirmed": "Delivery unconfirmed. Check the reports board before sending again.",
   "bug_invalid": "Check the message for private keys, passwords or unsupported characters.",
   "bug_privacy": "SpamBlocker stores your report and IP address and shares your IP for abuse checks. Signing in links your account to the report.",
-  "bug_declined": "The community declined this report. Check your message and try again."
+  "bug_declined": "The community declined this report. Check your message and try again.",
+  "bug_images_service": "Forge Images",
+  "bug_images_url": "Forge Images URL",
+  "bug_images_example": "https://forgeimg.net/…",
+  "bug_spamblocker": "Bitsocial SpamBlocker",
+  "bug_receipt_service": "Seedit",
+  "bug_connection": "Couldn’t connect to Bitsocial. Please try again."
 }

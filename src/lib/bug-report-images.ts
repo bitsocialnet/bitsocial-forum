@@ -82,7 +82,7 @@ async function imageBody(file: File) {
   }
 }
 const uploaded = new WeakMap<File, string>();
-export async function uploadScreenshots(files: File[], slot: HTMLElement, signal: AbortSignal) {
+export async function uploadScreenshots(files: File[], slot: HTMLElement, signal: AbortSignal, startUpload: () => void) {
   if (!validScreenshots(files)) throw new Error('image size');
   const urls: string[] = [];
   // Forge issues one token per file. Only one interactive check may occupy the slot.
@@ -93,6 +93,7 @@ export async function uploadScreenshots(files: File[], slot: HTMLElement, signal
       urls.push(cached);
       continue;
     }
+    startUpload();
     const blob = await imageBody(file);
     signal.throwIfAborted();
     const body = new FormData();

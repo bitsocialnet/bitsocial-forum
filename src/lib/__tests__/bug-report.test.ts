@@ -27,12 +27,13 @@ describe('public report', () => {
   });
   it('only keeps the last six error categories, never an exception message, stack, arbitrary name or unknown code', () => {
     recordReportError('app', new RangeError('old'));
-    for (let i = 0; i < 4; i++) recordReportError('promise', new TypeError('secret'));
+    recordReportError('promise', new TypeError('secret'));
+    for (let i = 0; i < 8; i++) recordReportError('app', new Error('secret'));
+    recordReportError('runtime', new SyntaxError('secret'));
+    recordReportError('promise', new RangeError('secret'));
     recordReportError('app', { code: 'ERR_FAILED_TO_FETCH_COMMUNITY_FROM_GATEWAYS', message: 'secret' });
     recordReportError('runtime', Object.assign(new Error('secret'), { name: 'secret', code: 'secret' }));
-    expect(reportLog()).toBe(
-      'promise/TypeError, promise/TypeError, promise/TypeError, promise/TypeError, app/ERR_FAILED_TO_FETCH_COMMUNITY_FROM_GATEWAYS, runtime/Error',
-    );
+    expect(reportLog()).toBe('promise/TypeError, app/Error, runtime/SyntaxError, promise/RangeError, app/ERR_FAILED_TO_FETCH_COMMUNITY_FROM_GATEWAYS, runtime/Error');
   });
 });
 describe('community publication', () => {
