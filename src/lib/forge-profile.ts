@@ -1,3 +1,4 @@
+import { DEFAULT_ACCOUNT_SERVICE } from '@bitsocial/account-client';
 import PKC, { createAnchorIpnsRecord } from '@pkcprotocol/pkc-js';
 
 export type ForgeProfile = { forgeRpcUrl: string; address: string; createdAt: number };
@@ -29,12 +30,12 @@ export const normalizeForgeRpcUrl = (value: string) => {
   return url.origin;
 };
 
-/** Invalid or absent configuration keeps the optional hosting control off. */
+/** Forge RPC unless VITE_FORGE_RPC_URL names another host. With "off" or an invalid address there is no default, but people can still name a service. */
 export const getForgeRpcUrl = (): string | undefined => {
   const configured = import.meta.env.VITE_FORGE_RPC_URL?.trim();
-  if (!configured) return undefined;
+  if (configured === 'off') return undefined;
   try {
-    return normalizeForgeRpcUrl(configured);
+    return normalizeForgeRpcUrl(configured || DEFAULT_ACCOUNT_SERVICE);
   } catch {
     return undefined;
   }

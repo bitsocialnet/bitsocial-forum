@@ -6,6 +6,7 @@ import {
   AccountKeyMismatch,
   activeIdentity,
   changeCredentials,
+  continueWithoutEmail,
   defaultServiceHost,
   getActiveHosting,
   getForgeAccountErrorCode,
@@ -155,6 +156,23 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       return;
     }
     showAccountDialog(null);
+  }
+
+  async function skipEmail() {
+    const input = dialogRef.current?.querySelector<HTMLInputElement>('#account-display-name');
+    const displayName = input?.value.trim();
+    if (!displayName) {
+      setSubmission({ status: 'failed', message: 'auth.nameRequired' });
+      input?.focus();
+      return;
+    }
+    setSubmission({ status: 'pending' });
+    try {
+      await continueWithoutEmail(displayName);
+      showAccountDialog(null);
+    } catch {
+      setSubmission({ status: 'failed', message: 'auth.localFailed' });
+    }
   }
 
   function cancelPreparation() {
@@ -357,6 +375,14 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
             {t(isSignup ? 'auth.login' : 'auth.signup')}
           </button>
         </p>
+      )}
+      {isSignup && !verifying && (
+        <div className='mt-3 text-center text-sm'>
+          <button type='button' className='hover:text-blue-glow' disabled={busy} onClick={() => void skipEmail()}>
+            {t('auth.skipEmail')}
+          </button>
+          <p className='mt-1 text-muted-foreground'>{t('auth.skipEmailNote')}</p>
+        </div>
       )}
       {isLogin && (
         <button type='button' className='mt-3 block w-full text-center text-sm hover:text-blue-glow' disabled={locked} onClick={() => switchMode('import')}>

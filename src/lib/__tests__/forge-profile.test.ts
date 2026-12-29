@@ -258,6 +258,13 @@ describe('Forge host URL safety', () => {
     expect(pkcMock).not.toHaveBeenCalled();
   });
 
+  it('uses Forge RPC unless the build turns accounts off', () => {
+    vi.stubEnv('VITE_FORGE_RPC_URL', '');
+    expect(getForgeRpcUrl()).toBe('wss://rpc.bitsocialforge.com');
+    vi.stubEnv('VITE_FORGE_RPC_URL', 'off');
+    expect(getForgeRpcUrl()).toBeUndefined();
+  });
+
   it.each(['ws://127.0.0.1:9876', 'ws://[::1]:9876', 'ws://localhost:9876', HOST])('accepts %s', (url) => {
     vi.stubEnv('VITE_FORGE_RPC_URL', ` ${url}/ `);
     expect(getForgeRpcUrl()).toBe(url);

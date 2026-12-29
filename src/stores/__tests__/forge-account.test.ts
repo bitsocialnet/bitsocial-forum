@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AccountKeyMismatch,
   changeCredentials,
+  continueWithoutEmail,
   exportBareKey,
   getActiveTransport,
   importBareKey,
@@ -314,6 +315,13 @@ describe('signUp', () => {
     expect(state.logOut).toHaveBeenCalledExactlyOnceWith(service, 'new-key');
   });
 
+  it('no longer counts a key as on this device only once a service accepted it, even if saving signup fails', async () => {
+    state.accounts.guest.forgeHosting = { localIdentity: true, deviceOnly: true };
+    vi.mocked(setAccount).mockRejectedValueOnce(new Error('storage failure'));
+    await expect(signUp(registration)).rejects.toThrow('registered but could not be saved');
+    expect(state.accounts.guest.forgeHosting).toEqual({ localIdentity: true, signedOut: true, authKeys: {} });
+  });
+
   it('protects the existing account and does not send a service token to a user-selected node', async () => {
     state.accounts.guest.forgeHosting = signedIn();
     await expect(signUp(registration)).rejects.toThrow('already signed in');
@@ -533,7 +541,57 @@ describe('logIn', () => {
   });
 });
 
+describe('continueWithoutEmail', () => {
+  it.each([
+    ['a new key', { browsingGuest: true }, { localIdentity: true, deviceOnly: true }],
+    ['a restored key', { localIdentity: true }, { localIdentity: true }],
+    ['a key whose sign-up could not be saved', { signedOut: true }, { signedOut: true, localIdentity: true }],
+  ])('marks only a key no service can know as on this device only (%s)', async (_name, before, after) => {
+    state.accounts.guest.forgeHosting = before;
+    await continueWithoutEmail('Ada');
+    expect(state.accounts.guest.author.displayName).toBe('Ada');
+    expect(state.accounts.guest.forgeHosting).toEqual(after);
+  });
+
+  it('gives up a sign-up that still waits for its email code', async () => {
+    state.accounts.guest.forgeHosting = { browsingGuest: true };
+    state.signUp.mockRejectedValueOnce(Object.assign(new Error('verify'), { code: 'email_unverified' }));
+    await expect(signUp(registration)).rejects.toThrow('verify');
+    expect(state.accounts.guest.forgeHosting.pending).toMatchObject({ kind: 'signup' });
+    await continueWithoutEmail('Ada');
+    expect(state.accounts.guest.forgeHosting).toEqual({ localIdentity: true, deviceOnly: true });
+
+    await signUp(registration);
+    expect(state.signUp.mock.calls.map(([body]) => body.accountPrivateKey)).toEqual([state.accounts.guest.signer.privateKey, state.accounts.guest.signer.privateKey]);
+    expect(isSignedInAccount(state.accounts.guest)).toBe(true);
+  });
+
+  it('signs up with a new key later when a service may already know this one', async () => {
+    state.accounts.guest.forgeHosting = { signedOut: true };
+    await continueWithoutEmail('Ada');
+    state.createSigner.mockResolvedValueOnce({ address: 'fresh', privateKey: 'fresh-key' });
+    await signUp(registration);
+    expect(state.signUp.mock.calls[0][0].accountPrivateKey).toBe('fresh-key');
+    expect(state.accounts.guest.signer.address).toBe('guest-address');
+  });
+});
+
 describe('logOut', () => {
+  it('goes back to the identity of someone who continued without email before logging in', async () => {
+    state.accounts.guest.forgeHosting = signedIn();
+    state.accounts.own = {
+      ...state.accounts.guest,
+      id: 'own',
+      name: 'own',
+      signer: { ...state.accounts.guest.signer, address: 'own-address' },
+      forgeHosting: { localIdentity: true, deviceOnly: true },
+    };
+    await logOut();
+    expect(state.activeAccountId).toBe('own');
+    expect(Object.keys(state.accounts)).toEqual(['guest', 'own']);
+    expect(state.accounts.own.forgeHosting).toEqual({ localIdentity: true, deviceOnly: true });
+  });
+
   it.each(['create guest', 'save guest', 'activate guest', 'clear session'])('keeps the registered account signed in when local logout fails at %s', async (step) => {
     state.accounts.guest.forgeHosting = signedIn();
     const error = new Error('storage unavailable');

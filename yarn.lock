@@ -278,6 +278,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@bitsocial/account-client@npm:0.1.0":
+  version: 0.1.0
+  resolution: "@bitsocial/account-client@npm:0.1.0"
+  dependencies:
+    hash-wasm: "npm:4.13.0"
+  checksum: 10c0/482013df4239af18e8ee0890d390cb5d7dbee85f4b1d9e702e9c36ebf7b68cff6a0a9e58dc18f23dd44deb094344e643f181ffdddfd3b372b83a05235b406b30
+  languageName: node
+  linkType: hard
+
 "@bitsocial/bitsocial-react-hooks@npm:0.9.1":
   version: 0.9.1
   resolution: "@bitsocial/bitsocial-react-hooks@npm:0.9.1"
@@ -4947,6 +4956,7 @@ __metadata:
   resolution: "bitsocial-forum@workspace:."
   dependencies:
     "@babel/core": "npm:7.29.7"
+    "@bitsocial/account-client": "npm:0.1.0"
     "@bitsocial/bitsocial-react-hooks": "npm:0.9.1"
     "@pkcprotocol/pkc-js": "npm:0.0.198"
     "@playwright/cli": "npm:0.1.22"
@@ -4969,7 +4979,6 @@ __metadata:
     cz-conventional-changelog: "npm:3.3.0"
     element-source: "npm:0.0.5"
     events: "npm:3.3.0"
-    hash-wasm: "npm:4.13.0"
     husky: "npm:4.3.8"
     i18next: "npm:26.5.7"
     isomorphic-fetch: "npm:3.0.0"

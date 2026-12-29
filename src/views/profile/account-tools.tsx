@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/button';
 import { ExportKey } from '../../components/export-key';
 import { showAccountDialog } from '../../stores/use-account-dialog';
-import { accountSettingsUrl, refreshAccountSettings, type AccountService } from '../../lib/bsip26';
+import { accountSettingsUrl, refreshAccountSettings, type AccountService } from '@bitsocial/account-client';
 import { isSignedInAccount, readForgeHosting, setOwnNode } from '../../stores/use-forge-profile-store';
 
 const field = 'mt-1 block w-full rounded-xl border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-blue-glow';
@@ -42,7 +42,7 @@ function ServiceSettings({ service, className }: { service: AccountService; clas
 
 export function AccountTools({ account }: { account: Account }) {
   const { t } = useTranslation();
-  const { ownNode, signedIn, localIdentity } = readForgeHosting(account);
+  const { ownNode, signedIn, localIdentity, deviceOnly } = readForgeHosting(account);
   const [status, setStatus] = useState<'saving' | 'failed' | 'saved'>();
   const busy = status === 'saving';
   async function saveNode(event: FormEvent<HTMLFormElement>) {
@@ -71,7 +71,7 @@ export function AccountTools({ account }: { account: Account }) {
             className='self-center text-sm font-semibold underline'
           />
         )}
-        {signedIn || localIdentity ? (
+        {signedIn || (localIdentity && !deviceOnly) ? (
           <Button type='button' size='sm' variant='outline' onClick={() => showAccountDialog('credentials')}>
             {t(signedIn ? 'auth.changeLogin' : 'auth.restoreLogin')}
           </Button>

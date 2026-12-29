@@ -246,6 +246,34 @@ describe('Profile', () => {
     expect(container.textContent).not.toContain('auth.retryLogout');
   });
 
+  it('offers the retry after logging out to an identity without email', async () => {
+    signInLocally();
+    testState.accounts.one.name = 'Registered';
+    testState.accounts.own = { id: 'own', name: 'Own', signer: { address: 'own-key' }, forgeHosting: { localIdentity: true, deviceOnly: true } };
+    vi.mocked(setAccount).mockRejectedValueOnce(new Error('clear unavailable'));
+    vi.mocked(setActiveAccount)
+      .mockImplementationOnce(async () => {
+        testState.activeId = 'own';
+      })
+      .mockRejectedValueOnce(new Error('switch back unavailable'));
+    const click = async (label: string) => {
+      const button = [...container.querySelectorAll('button')].find((element) => element.textContent === label);
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+    };
+    await render();
+    await click('auth.logout');
+    await render();
+    expect(testState.activeId).toBe('own');
+    expect(container.textContent).not.toContain('auth.guestTitle');
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('auth.logoutFailed');
+    await click('auth.retryLogout');
+    await render();
+    expect(testState.accounts.one.forgeHosting.signedOut).toBe(true);
+    expect(logOutOnForge).toHaveBeenCalledWith(expect.objectContaining({ node: testState.forgeUrl }), 'saved-key');
+    expect(container.textContent).not.toContain('auth.retryLogout');
+  });
+
   it('respects an account configured with its own RPC node', async () => {
     testState.forgeUrl = 'ws://localhost:9876';
     testState.accounts.one.pkcOptions = { pkcRpcClientsOptions: ['ws://localhost:9138'] };

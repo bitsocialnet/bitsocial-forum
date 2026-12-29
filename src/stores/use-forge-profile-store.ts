@@ -14,6 +14,8 @@ export type ForgeHosting = {
   bindings?: Record<string, string>;
   pending?: { service: AccountService; email: string; kind: 'signup' | 'credentials' };
   localIdentity?: boolean;
+  // A local identity whose owner continued without email. Unlike a restored key, no service can know it.
+  deviceOnly?: boolean;
   ownNode?: { url: string; authKey: string; previousOptions: Account['pkcOptions'] };
   // A registered identity stays separate from guests even if its profile setup failed.
   signedOut?: boolean;

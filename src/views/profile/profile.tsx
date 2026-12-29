@@ -63,6 +63,11 @@ export default function Profile() {
   }
 
   const logoutError = (logout?.status === 'failed' || (guestRecovery && !retrying)) && <span role='alert'>{t('auth.logoutFailed')}</span>;
+  const retryLogout = guestRecovery && (
+    <Button type='button' variant='outline' disabled={retrying} onClick={() => void signOut(guestRecovery.sessionKey, guestRecovery.retry)}>
+      {t('auth.retryLogout')}
+    </Button>
+  );
 
   if (host && !sessionKey && !localIdentity && !ownNode) {
     return (
@@ -71,11 +76,7 @@ export default function Profile() {
         <p className='mt-2 text-sm text-muted-foreground'>{t('auth.guestDescription')}</p>
         {logoutError}
         <div className='mt-5 flex flex-wrap gap-3'>
-          {guestRecovery && (
-            <Button type='button' variant='outline' disabled={retrying} onClick={() => void signOut(guestRecovery.sessionKey, guestRecovery.retry)}>
-              {t('auth.retryLogout')}
-            </Button>
-          )}
+          {retryLogout}
           <Button onClick={() => showAccountDialog('login')}>{t('auth.login')}</Button>
           <Button variant='outline' onClick={() => showAccountDialog('signup')}>
             {t('auth.signup')}
@@ -110,6 +111,13 @@ export default function Profile() {
             <Button type='button' variant='outline' size='sm' disabled={logout?.status === 'busy'} onClick={() => void signOut(sessionKey)}>
               {t('auth.logout')}
             </Button>
+            {logoutError}
+          </div>
+        )}
+        {/* Logging out can also lead back to an identity without email, which is no guest. */}
+        {!session && guestRecovery && (
+          <div className='flex flex-wrap items-center gap-3 border-t border-border/50 px-6 py-3 text-sm'>
+            {retryLogout}
             {logoutError}
           </div>
         )}
