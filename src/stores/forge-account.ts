@@ -403,11 +403,13 @@ export const continueWithoutEmail = (displayName: string) =>
     await queueAccountWrite(async () => {
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       const account = currentAccount(active.id, active.signer.address);
-      const { signedOut: _signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
+      const { signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
+      // A restored key, or one whose sign-up could not be saved here, may be known to a service.
+      const deviceOnly = !hosting.localIdentity && !signedOut;
       await setAccount({
         ...account,
         author: { ...account.author, displayName },
-        forgeHosting: hosting.localIdentity ? hosting : { ...hosting, localIdentity: true, deviceOnly: true },
+        forgeHosting: { ...hosting, localIdentity: true, ...(deviceOnly ? { deviceOnly } : {}) },
       });
     });
   });

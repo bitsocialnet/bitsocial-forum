@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AccountKeyMismatch,
   changeCredentials,
+  continueWithoutEmail,
   exportBareKey,
   getActiveTransport,
   importBareKey,
@@ -530,6 +531,19 @@ describe('logIn', () => {
     expect(state.accounts.previous.forgeHosting).toEqual(previousHosting);
     expect(state.logOut).toHaveBeenCalledExactlyOnceWith(service, 'new-key');
     expect(state.lookup).not.toHaveBeenCalled();
+  });
+});
+
+describe('continueWithoutEmail', () => {
+  it.each([
+    ['a new key', { browsingGuest: true }, { localIdentity: true, deviceOnly: true }],
+    ['a restored key', { localIdentity: true }, { localIdentity: true }],
+    ['a key whose sign-up could not be saved', { signedOut: true }, { localIdentity: true }],
+  ])('marks only a key no service can know as on this device only (%s)', async (_name, before, after) => {
+    state.accounts.guest.forgeHosting = before;
+    await continueWithoutEmail('Ada');
+    expect(state.accounts.guest.author.displayName).toBe('Ada');
+    expect(state.accounts.guest.forgeHosting).toEqual(after);
   });
 });
 
