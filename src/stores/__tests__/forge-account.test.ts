@@ -315,6 +315,13 @@ describe('signUp', () => {
     expect(state.logOut).toHaveBeenCalledExactlyOnceWith(service, 'new-key');
   });
 
+  it('no longer counts a key as on this device only once a service accepted it, even if saving signup fails', async () => {
+    state.accounts.guest.forgeHosting = { localIdentity: true, deviceOnly: true };
+    vi.mocked(setAccount).mockRejectedValueOnce(new Error('storage failure'));
+    await expect(signUp(registration)).rejects.toThrow('registered but could not be saved');
+    expect(state.accounts.guest.forgeHosting).toEqual({ localIdentity: true, signedOut: true, authKeys: {} });
+  });
+
   it('protects the existing account and does not send a service token to a user-selected node', async () => {
     state.accounts.guest.forgeHosting = signedIn();
     await expect(signUp(registration)).rejects.toThrow('already signed in');

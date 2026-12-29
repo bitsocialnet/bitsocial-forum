@@ -257,7 +257,8 @@ const restoreSession = async (accountId: string, address: string, host: string, 
   // A rejected save can already be durable even when the hooks still expose the previous account.
   const visibleKey = hosting.authKeys?.[host];
   if (visibleKey !== attemptedKey && visibleKey !== previous.authKeys?.[host]) return;
-  const { signedIn: _signedIn, signedOut: _signedOut, browsingGuest: _browsingGuest, bindings: _bindings, pending: _pending, ...rest } = hosting;
+  // The service accepted this key, so it is no longer on this device only.
+  const { signedIn: _signedIn, signedOut: _signedOut, browsingGuest: _browsingGuest, deviceOnly: _deviceOnly, bindings: _bindings, pending: _pending, ...rest } = hosting;
   const authKeys = { ...hosting.authKeys };
   if (previous.authKeys?.[host]) authKeys[host] = previous.authKeys[host];
   else delete authKeys[host];
@@ -267,7 +268,6 @@ const restoreSession = async (accountId: string, address: string, host: string, 
       ...rest,
       authKeys,
       ...(previous.bindings ? { bindings: previous.bindings } : {}),
-      ...(previous.deviceOnly ? { deviceOnly: true } : {}),
       ...(previous.pending ? { pending: previous.pending } : {}),
       ...(previous.signedIn ? { signedIn: previous.signedIn } : {}),
       ...(!previous.signedIn ? { signedOut: true } : {}),
