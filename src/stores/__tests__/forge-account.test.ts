@@ -546,6 +546,19 @@ describe('continueWithoutEmail', () => {
     expect(state.accounts.guest.forgeHosting).toEqual(after);
   });
 
+  it('gives up a sign-up that still waits for its email code', async () => {
+    state.accounts.guest.forgeHosting = { browsingGuest: true };
+    state.signUp.mockRejectedValueOnce(Object.assign(new Error('verify'), { code: 'email_unverified' }));
+    await expect(signUp(registration)).rejects.toThrow('verify');
+    expect(state.accounts.guest.forgeHosting.pending).toMatchObject({ kind: 'signup' });
+    await continueWithoutEmail('Ada');
+    expect(state.accounts.guest.forgeHosting).toEqual({ localIdentity: true, deviceOnly: true });
+
+    await signUp(registration);
+    expect(state.signUp.mock.calls.map(([body]) => body.accountPrivateKey)).toEqual([state.accounts.guest.signer.privateKey, state.accounts.guest.signer.privateKey]);
+    expect(isSignedInAccount(state.accounts.guest)).toBe(true);
+  });
+
   it('signs up with a new key later when a service may already know this one', async () => {
     state.accounts.guest.forgeHosting = { signedOut: true };
     await continueWithoutEmail('Ada');

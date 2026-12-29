@@ -404,6 +404,8 @@ export const continueWithoutEmail = (displayName: string) =>
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       const account = currentAccount(active.id, active.signer.address);
       const { browsingGuest: _guest, ...hosting } = readForgeHosting(account);
+      // This gives up a sign-up that still waits for its email code. No login exists for it yet.
+      if (hosting.pending?.kind === 'signup') delete hosting.pending;
       // A restored key, or one whose sign-up could not be saved here, may be known to a service. The latter stays
       // marked as signed out, so that a later sign-up registers a new key.
       const deviceOnly = !hosting.localIdentity && !hosting.signedOut;
