@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="public/logo-small.png" alt="" width="42" align="middle">
+  <img src="public/logo-small.png" alt="" width="40" align="top">
   Bitsocial Forum
 </h1>
 
@@ -25,7 +25,7 @@ Open `#/c/askseedit.bso` in a [local build](#development) to browse AskSeedit. C
 
 ![The Pancakes or waffles? discussion and its reply in Bitsocial Forum](docs/screenshots/discussion.png)
 
-_The topic list and thread show archived data from [AskSeedit](https://seeditarchive.org/c/QmVZ62VuHYXavTwe9UN2kSMGy9SxxvYDn6jBfg4FpRPrfi) on Seedit Archive._
+_The topic list and thread show live data from AskSeedit, captured in December 2026. The discussion is also on [Seedit Archive](https://seeditarchive.org/c/QmVZ62VuHYXavTwe9UN2kSMGy9SxxvYDn6jBfg4FpRPrfi)._
 
 ## How sections work
 
