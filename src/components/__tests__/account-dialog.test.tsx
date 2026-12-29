@@ -234,7 +234,11 @@ it('continues without email once there is a display name', async () => {
 
   container.querySelector<HTMLInputElement>('[name=displayName]')!.value = ' Reader ';
   await act(async () => skip.click());
-  expect(accounts.accounts.one).toMatchObject({ author: { displayName: 'Reader' }, signer: { privateKey: 'device-key' }, forgeHosting: { localIdentity: true } });
+  expect(accounts.accounts.one).toMatchObject({
+    author: { displayName: 'Reader' },
+    signer: { privateKey: 'device-key' },
+    forgeHosting: { localIdentity: true, deviceOnly: true },
+  });
   expect(accounts.accounts.one!.forgeHosting).not.toHaveProperty('browsingGuest');
   expect(discoverAccountService).not.toHaveBeenCalled();
   expect(container.querySelector('dialog')).toBeNull();

@@ -42,7 +42,7 @@ function ServiceSettings({ service, className }: { service: AccountService; clas
 
 export function AccountTools({ account }: { account: Account }) {
   const { t } = useTranslation();
-  const { ownNode, signedIn, localIdentity } = readForgeHosting(account);
+  const { ownNode, signedIn, localIdentity, deviceOnly } = readForgeHosting(account);
   const [status, setStatus] = useState<'saving' | 'failed' | 'saved'>();
   const busy = status === 'saving';
   async function saveNode(event: FormEvent<HTMLFormElement>) {
@@ -71,7 +71,7 @@ export function AccountTools({ account }: { account: Account }) {
             className='self-center text-sm font-semibold underline'
           />
         )}
-        {signedIn || localIdentity ? (
+        {signedIn || (localIdentity && !deviceOnly) ? (
           <Button type='button' size='sm' variant='outline' onClick={() => showAccountDialog('credentials')}>
             {t(signedIn ? 'auth.changeLogin' : 'auth.restoreLogin')}
           </Button>

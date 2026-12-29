@@ -534,6 +534,21 @@ describe('logIn', () => {
 });
 
 describe('logOut', () => {
+  it('goes back to the identity of someone who continued without email before logging in', async () => {
+    state.accounts.guest.forgeHosting = signedIn();
+    state.accounts.own = {
+      ...state.accounts.guest,
+      id: 'own',
+      name: 'own',
+      signer: { ...state.accounts.guest.signer, address: 'own-address' },
+      forgeHosting: { localIdentity: true, deviceOnly: true },
+    };
+    await logOut();
+    expect(state.activeAccountId).toBe('own');
+    expect(Object.keys(state.accounts)).toEqual(['guest', 'own']);
+    expect(state.accounts.own.forgeHosting).toEqual({ localIdentity: true, deviceOnly: true });
+  });
+
   it.each(['create guest', 'save guest', 'activate guest', 'clear session'])('keeps the registered account signed in when local logout fails at %s', async (step) => {
     state.accounts.guest.forgeHosting = signedIn();
     const error = new Error('storage unavailable');

@@ -145,7 +145,9 @@ const createAccountForSigner = async (signer: ForgeProfileSigner & { shortAddres
 
 const createBrowsingGuest = async (account: Account) => createAccountForSigner(await createFreshSigner(account), 'guest');
 
+// Someone who continued without email before logging in goes back to that identity; no other control reaches it.
 const findBrowsingGuest = (accountId: string) =>
+  Object.values(getAccounts()).find((account) => account.id !== accountId && readForgeHosting(account).deviceOnly) ??
   Object.values(getAccounts()).find((account) => {
     const hosting = readForgeHosting(account);
     return (
@@ -163,7 +165,7 @@ const findBrowsingGuest = (accountId: string) =>
 
 const tokenSlot = (service: AccountService) => service.node ?? service.api;
 const withSession = (hosting: ForgeHosting, service: AccountService, email: string, session: ForgeSignIn): ForgeHosting => {
-  const { signedOut: _signedOut, browsingGuest: _browsingGuest, pending: _pending, ...rest } = hosting;
+  const { signedOut: _signedOut, browsingGuest: _browsingGuest, deviceOnly: _deviceOnly, pending: _pending, ...rest } = hosting;
   const host = tokenSlot(service);
   return {
     ...rest,
@@ -265,6 +267,7 @@ const restoreSession = async (accountId: string, address: string, host: string, 
       ...rest,
       authKeys,
       ...(previous.bindings ? { bindings: previous.bindings } : {}),
+      ...(previous.deviceOnly ? { deviceOnly: true } : {}),
       ...(previous.pending ? { pending: previous.pending } : {}),
       ...(previous.signedIn ? { signedIn: previous.signedIn } : {}),
       ...(!previous.signedIn ? { signedOut: true } : {}),
@@ -401,7 +404,7 @@ export const continueWithoutEmail = (displayName: string) =>
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       const account = currentAccount(active.id, active.signer.address);
       const { signedOut: _signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
-      await setAccount({ ...account, author: { ...account.author, displayName }, forgeHosting: { ...hosting, localIdentity: true } });
+      await setAccount({ ...account, author: { ...account.author, displayName }, forgeHosting: { ...hosting, localIdentity: true, deviceOnly: true } });
     });
   });
 
@@ -412,7 +415,7 @@ export const importBareKey = (backup: string) =>
     await queueAccountWrite(async () => {
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       const account = findAccountForSigner(signer.address) ?? (await createAccountForSigner(signer, 'restore'));
-      const { signedOut: _signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
+      const { signedOut: _signedOut, browsingGuest: _guest, deviceOnly: _deviceOnly, ...hosting } = readForgeHosting(account);
       await setAccount({ ...account, signerSeedExposed: true, forgeHosting: { ...hosting, localIdentity: true } });
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       await setActiveAccount(account.name);
@@ -557,7 +560,8 @@ const endSession = (account: Account | undefined): Promise<void> => {
   };
   const matchesGuest = (guestId: string) => {
     const active = getActiveAccount();
-    return active?.id === guestId && Boolean(readForgeHosting(active).browsingGuest);
+    const { browsingGuest, deviceOnly } = readForgeHosting(active);
+    return active?.id === guestId && Boolean(browsingGuest || deviceOnly);
   };
 
   const attempt = (retryGuestId?: string): Promise<void> =>

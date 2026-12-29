@@ -30,7 +30,7 @@ export const normalizeForgeRpcUrl = (value: string) => {
   return url.origin;
 };
 
-/** Forge RPC unless VITE_FORGE_RPC_URL names another host. "off" or an invalid address disables accounts. */
+/** Forge RPC unless VITE_FORGE_RPC_URL names another host. With "off" or an invalid address there is no default, but people can still name a service. */
 export const getForgeRpcUrl = (): string | undefined => {
   const configured = import.meta.env.VITE_FORGE_RPC_URL?.trim();
   if (configured === 'off') return undefined;
