@@ -538,12 +538,21 @@ describe('continueWithoutEmail', () => {
   it.each([
     ['a new key', { browsingGuest: true }, { localIdentity: true, deviceOnly: true }],
     ['a restored key', { localIdentity: true }, { localIdentity: true }],
-    ['a key whose sign-up could not be saved', { signedOut: true }, { localIdentity: true }],
+    ['a key whose sign-up could not be saved', { signedOut: true }, { signedOut: true, localIdentity: true }],
   ])('marks only a key no service can know as on this device only (%s)', async (_name, before, after) => {
     state.accounts.guest.forgeHosting = before;
     await continueWithoutEmail('Ada');
     expect(state.accounts.guest.author.displayName).toBe('Ada');
     expect(state.accounts.guest.forgeHosting).toEqual(after);
+  });
+
+  it('signs up with a new key later when a service may already know this one', async () => {
+    state.accounts.guest.forgeHosting = { signedOut: true };
+    await continueWithoutEmail('Ada');
+    state.createSigner.mockResolvedValueOnce({ address: 'fresh', privateKey: 'fresh-key' });
+    await signUp(registration);
+    expect(state.signUp.mock.calls[0][0].accountPrivateKey).toBe('fresh-key');
+    expect(state.accounts.guest.signer.address).toBe('guest-address');
   });
 });
 
