@@ -404,7 +404,11 @@ export const continueWithoutEmail = (displayName: string) =>
       if (getActiveAccount()?.id !== active.id) throw accountChanged();
       const account = currentAccount(active.id, active.signer.address);
       const { signedOut: _signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
-      await setAccount({ ...account, author: { ...account.author, displayName }, forgeHosting: { ...hosting, localIdentity: true, deviceOnly: true } });
+      await setAccount({
+        ...account,
+        author: { ...account.author, displayName },
+        forgeHosting: hosting.localIdentity ? hosting : { ...hosting, localIdentity: true, deviceOnly: true },
+      });
     });
   });
 
