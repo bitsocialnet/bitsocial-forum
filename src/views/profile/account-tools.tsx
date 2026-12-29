@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/button';
 import { ExportKey } from '../../components/export-key';
 import { showAccountDialog } from '../../stores/use-account-dialog';
-import { accountSettingsUrl, refreshAccountSettings, type AccountService } from '../../lib/bsip26';
+import { accountSettingsUrl, refreshAccountSettings, type AccountService } from '@bitsocial/account-client';
 import { isSignedInAccount, readForgeHosting, setOwnNode } from '../../stores/use-forge-profile-store';
 
 const field = 'mt-1 block w-full rounded-xl border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-blue-glow';

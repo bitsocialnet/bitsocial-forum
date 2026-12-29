@@ -224,3 +224,18 @@ it.each(['login', 'credentials', 'delete'] as const)('prompts for MFA during %s 
   else expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ mfaCode: 'ABC-001234' }));
   expect(JSON.stringify(account.forgeHosting ?? {})).not.toContain('ABC-001234');
 });
+
+it('continues without email once there is a display name', async () => {
+  accounts.accounts.one!.forgeHosting = { browsingGuest: true };
+  const skip = [...container.querySelectorAll('button')].find((button) => button.textContent === en.auth.skipEmail)!;
+  await act(async () => skip.click());
+  expect(container.querySelector('[role=alert]')?.textContent).toBe(en.auth.nameRequired);
+  expect(setAccount).not.toHaveBeenCalled();
+
+  container.querySelector<HTMLInputElement>('[name=displayName]')!.value = ' Reader ';
+  await act(async () => skip.click());
+  expect(accounts.accounts.one).toMatchObject({ author: { displayName: 'Reader' }, signer: { privateKey: 'device-key' }, forgeHosting: { localIdentity: true } });
+  expect(accounts.accounts.one!.forgeHosting).not.toHaveProperty('browsingGuest');
+  expect(discoverAccountService).not.toHaveBeenCalled();
+  expect(container.querySelector('dialog')).toBeNull();
+});

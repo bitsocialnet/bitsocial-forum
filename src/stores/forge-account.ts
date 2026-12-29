@@ -392,6 +392,19 @@ export const logIn = ({ email, password, hostName, mfaCode, acceptedKeyChange }:
     if (connection) void restoreProfile(target.id, target.signer.address, connection.forgeRpcUrl, connection.authKey);
   });
 
+/** Posts with the key already on this device, without an account service. It does not sync, so sign-up comes first. */
+export const continueWithoutEmail = (displayName: string) =>
+  changeSession(async () => {
+    const active = requireAccount();
+    if (isSignedInAccount(active)) throw new Error('This account is already signed in.');
+    await queueAccountWrite(async () => {
+      if (getActiveAccount()?.id !== active.id) throw accountChanged();
+      const account = currentAccount(active.id, active.signer.address);
+      const { signedOut: _signedOut, browsingGuest: _guest, ...hosting } = readForgeHosting(account);
+      await setAccount({ ...account, author: { ...account.author, displayName }, forgeHosting: { ...hosting, localIdentity: true } });
+    });
+  });
+
 export const importBareKey = (backup: string) =>
   changeSession(async () => {
     const active = requireAccount();
