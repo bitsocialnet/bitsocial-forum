@@ -116,7 +116,7 @@
     "noAppKey": "This account can only sign in to the Forge dashboard.",
     "unlockFailed": "Could not unlock the account key on this device.",
     "requestFailed": "The request failed. Check your connection and try again.",
-    "connectionRestricted": "New accounts cannot be created over a VPN, proxy, private relay or datacenter connection. Turn it off and try again; after that you can sign in from any connection.",
+    "connectionRestricted": "New accounts cannot be created over a VPN, proxy, iCloud Private Relay or datacenter connection. Turn it off and try again; after that you can sign in from any connection.",
     "connectionCheckUnavailable": "The connection check is not available right now. Try again in a few minutes.",
     "addressLimit": "This connection has reached its limit of new accounts for 30 days. Sign in to an account you have, or try again after {{date}}.",
     "addressLimitLater": "This connection has reached its limit of new accounts for 30 days. Sign in to an account you have, or try again later.",
