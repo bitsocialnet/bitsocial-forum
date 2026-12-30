@@ -15,6 +15,7 @@ import {
   removeAccount,
   signUp,
 } from '../stores/forge-account';
+import { formatDay } from '../lib/time';
 import { showAccountDialog, useAccountDialog, type AccountDialogMode } from '../stores/use-account-dialog';
 import { Button } from './button';
 import { ExportKey } from './export-key';
@@ -41,6 +42,16 @@ const errorKeys: Record<string, string> = {
   account_disabled: 'auth.disabled',
   unlock_failed: 'auth.unlockFailed',
   invalid_encrypted_key: 'auth.unlockFailed',
+  connection_restricted: 'auth.connectionRestricted',
+  connection_check_unavailable: 'auth.connectionCheckUnavailable',
+  address_limit: 'auth.addressLimitLater',
+};
+
+// The day an `address_limit` refusal says the connection has room again. account-client keeps `retryAt`, in Unix seconds,
+// from 0.1.1 on. It is a UTC midnight, so the local calendar day after the word "after" is never too early.
+const retryDay = (caught: unknown) => {
+  const retryAt = caught && typeof caught === 'object' && 'retryAt' in caught ? caught.retryAt : undefined;
+  return typeof retryAt === 'number' && !isNaN(new Date(retryAt * 1000).getTime()) ? formatDay(retryAt) : undefined;
 };
 const titles = { signup: 'auth.signupTitle', login: 'auth.loginTitle', import: 'auth.useBackup', credentials: 'auth.changeLogin', delete: 'auth.delete' };
 const actions = { signup: 'auth.signup', login: 'auth.login', import: 'auth.import', credentials: 'auth.saveLogin', delete: 'auth.delete' };
@@ -50,7 +61,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const preparation = useRef<AbortController | null>(null);
-  const [submission, setSubmission] = useState<{ status: 'checking' | 'pending' } | { status: 'failed'; message: string }>();
+  const [submission, setSubmission] = useState<{ status: 'checking' | 'pending' } | { status: 'failed'; message: string; date?: string }>();
   const [initialIdentity] = useState(activeIdentity);
   const [mfaAttempt, setMfaAttempt] = useState(0);
   const { signedIn, pending } = getActiveHosting();
@@ -135,6 +146,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
       if (check?.signal.aborted) return;
       preparation.current = null;
       const error = getForgeAccountErrorCode(caught);
+      const roomDay = error === 'address_limit' ? retryDay(caught) : undefined;
       if (caught instanceof AccountKeyMismatch) {
         setSubmission(undefined);
         setMfaAttempt(0);
@@ -148,7 +160,8 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
         setMfaAttempt((attempt) => attempt + 1);
         setSubmission(error === 'invalid_mfa' ? { status: 'failed', message: 'auth.invalidMfa' } : undefined);
         requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLInputElement>('#account-mfa')?.focus());
-      } else
+      } else if (roomDay) setSubmission({ status: 'failed', message: 'auth.addressLimit', date: roomDay });
+      else
         setSubmission({
           status: 'failed',
           message: credentials && error === 'registered_not_saved' ? 'auth.changedNotSaved' : (errorKeys[error] ?? 'auth.requestFailed'),
@@ -358,7 +371,7 @@ function AccountForm({ mode }: { mode: AccountDialogMode }) {
             />
           </label>
         )}
-        {submission?.status === 'failed' && <p role='alert'>{t(submission.message)}</p>}
+        {submission?.status === 'failed' && <p role='alert'>{t(submission.message, { date: submission.date })}</p>}
         <Button type='submit' disabled={busy} variant={mode === 'delete' ? 'destructive' : 'default'}>
           {t(busy ? (isSignup ? 'auth.creating' : isLogin ? 'auth.loggingIn' : 'auth.saving') : verifying ? 'auth.verify' : mismatch ? 'auth.acceptKey' : actions[mode])}
         </Button>
