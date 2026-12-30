@@ -22,7 +22,9 @@ import en from '../../../public/translations/en/default.json';
 
 const accounts = vi.hoisted(() => ({ activeAccountId: 'one', accounts: {} as Record<string, Account> }));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => en.auth[key.replace('auth.', '') as keyof typeof en.auth] }),
+  useTranslation: () => ({
+    t: (key: string, values?: { date?: string }) => en.auth[key.replace('auth.', '') as keyof typeof en.auth].replace('{{date}}', values?.date ?? '{{date}}'),
+  }),
 }));
 vi.mock('@bitsocial/bitsocial-react-hooks', () => ({ setAccount: vi.fn() }));
 vi.mock('@bitsocial/bitsocial-react-hooks/dist/stores/accounts/accounts-store.js', () => ({
@@ -223,6 +225,23 @@ it.each(['login', 'credentials', 'delete'] as const)('prompts for MFA during %s 
   if (mode === 'delete') expect(action).toHaveBeenLastCalledWith(service, 'device-key', 'ABC-001234');
   else expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ mfaCode: 'ABC-001234' }));
   expect(JSON.stringify(account.forgeHosting ?? {})).not.toContain('ABC-001234');
+});
+
+it("says why the service refused a newcomer's connection, with the day it has room again", async () => {
+  const retryAt = Date.UTC(2027, 0, 15, 12) / 1000;
+  const day = new Date(retryAt * 1000).toLocaleDateString('en', { dateStyle: 'long' });
+  await act(async () => showAccountDialog('signup'));
+  for (const [refusal, text] of [
+    [{ code: 'connection_restricted' }, en.auth.connectionRestricted],
+    [{ code: 'connection_check_unavailable' }, en.auth.connectionCheckUnavailable],
+    [{ code: 'address_limit', retryAt }, en.auth.addressLimit.replace('{{date}}', day)],
+    [{ code: 'address_limit' }, en.auth.addressLimitLater],
+  ] as const) {
+    vi.mocked(signUpOnForge).mockRejectedValueOnce(refusal);
+    await submitSignup();
+    expect(container.querySelector('[role=alert]')?.textContent).toBe(text);
+  }
+  expect(en.auth.addressLimit).toContain('{{date}}');
 });
 
 it('continues without email once there is a display name', async () => {

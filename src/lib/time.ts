@@ -19,3 +19,7 @@ export function formatShortAge(timestampSeconds: number, nowMs: number, locale =
 export function formatFullDate(timestampSeconds: number, locale = 'en'): string {
   return new Date(timestampSeconds * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 }
+
+export function formatDay(timestampSeconds: number, locale = 'en'): string {
+  return new Date(timestampSeconds * 1000).toLocaleDateString(locale, { dateStyle: 'long' });
+}
