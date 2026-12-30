@@ -105,6 +105,6 @@
     }
   },
   "dependencies": {
-    "@bitsocial/account-client": "0.1.0"
+    "@bitsocial/account-client": "0.1.1"
   }
 }
