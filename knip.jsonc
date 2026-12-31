@@ -12,7 +12,6 @@
     // Node built-in polyfills wired through vite.config.ts aliases, which Knip does not trace.
     "assert",
     "buffer",
-    "crypto-browserify",
     "events",
     "process",
     "util",
