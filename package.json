@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@babel/core": "7.29.7",
-    "@bitsocial/bitsocial-react-hooks": "0.9.1",
+    "@bitsocial/bitsocial-react-hooks": "0.13.1",
     "@pkcprotocol/pkc-js": "0.0.198",
     "@playwright/cli": "0.1.22",
     "@radix-ui/react-slot": "1.2.4",
